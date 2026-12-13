@@ -21,7 +21,7 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
         // Keep hardware presentation, but decode independently of the surface and graphics driver.
         var engine = new LibVLC("--no-video-title-show", "--network-caching=1000",
             "--no-snapshot-preview", "--avcodec-hw=none");
-        engine.SetUserAgent("BooruChan", NozomiClient.UserAgent);
+        engine.SetUserAgent("BooruLuma", NozomiClient.UserAgent);
         return engine;
     }));
 

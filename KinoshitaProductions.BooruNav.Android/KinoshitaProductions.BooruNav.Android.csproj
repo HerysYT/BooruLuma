@@ -5,9 +5,9 @@
     <SupportedOSPlatformVersion>31</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ApplicationId>io.github.herysyt.booruchan</ApplicationId>
-    <ApplicationTitle>Booruちゃん</ApplicationTitle>
-    <ApplicationVersion>28</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0.27</ApplicationDisplayVersion>
+    <ApplicationTitle>BooruLuma</ApplicationTitle>
+    <ApplicationVersion>29</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.28</ApplicationDisplayVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
     <TrimMode>partial</TrimMode>

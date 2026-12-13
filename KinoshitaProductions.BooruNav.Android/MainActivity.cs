@@ -10,7 +10,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace KinoshitaProductions.BooruNav.Android;
 
 [Activity(
-    Label = "Booruちゃん",
+    Label = "BooruLuma",
     Theme = "@style/MyTheme.NoActionBar",
     Icon = "@drawable/booruchan",
     MainLauncher = true,

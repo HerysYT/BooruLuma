@@ -96,7 +96,7 @@ public sealed class DownloadForegroundService : Service
             description += session!.Total is { } total ? $" ({session.Completed}/{total})" : $" ({session.Completed})";
         var builder = new Notification.Builder(this, ChannelId)
             .SetSmallIcon(Resource.Drawable.ic_download)
-            .SetContentTitle("Booruちゃん")
+            .SetContentTitle("BooruLuma")
             .SetContentText(description)
             .SetContentIntent(content)
             .SetOngoing(true)

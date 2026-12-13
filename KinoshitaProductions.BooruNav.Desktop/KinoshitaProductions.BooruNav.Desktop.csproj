@@ -10,8 +10,8 @@
   <PropertyGroup>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\KinoshitaProductions.BooruNav\Assets\BooruChan.ico</ApplicationIcon>
-    <AssemblyTitle>Booruちゃん</AssemblyTitle>
-    <Product>Booruちゃん</Product>
+    <AssemblyTitle>BooruLuma</AssemblyTitle>
+    <Product>BooruLuma</Product>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">

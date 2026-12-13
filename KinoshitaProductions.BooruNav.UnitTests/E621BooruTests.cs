@@ -40,7 +40,7 @@ public sealed class E621BooruTests
         page.HasMore.ShouldBeTrue();
         page.NextOffset.ShouldBe(1);
         fixture.Requests.Single().Url.ShouldBe("https://e621.net/posts.json?limit=1&page=1&tags=landscape");
-        fixture.Requests.Single().UserAgent.ShouldContain("BooruChan/1.0");
+        fixture.Requests.Single().UserAgent.ShouldContain("BooruLuma/1.0");
     }
 
     [Fact]

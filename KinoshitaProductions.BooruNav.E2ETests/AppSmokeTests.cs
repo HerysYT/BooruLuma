@@ -39,7 +39,7 @@ public class AppSmokeTests
         selector.Items.Cast<BooruSite>().ShouldBe([BooruSite.Safebooru, BooruSite.Gelbooru]);
         selector.SelectedItem.ShouldBe(BooruSite.Safebooru);
         gallery.FindControl<Button>("AddBooruButton")!.IsVisible.ShouldBeTrue();
-        window.Title.ShouldBe("Booruちゃん");
+        window.Title.ShouldBe("BooruLuma");
         window.Close();
     }
 

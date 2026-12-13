@@ -19,7 +19,7 @@ namespace KinoshitaProductions.BooruNav.Views;
 public partial class MainView : UserControl
 {
     public const double RowHeight = 176;
-    public const string AppName = "Booruちゃん";
+    public const string AppName = "BooruLuma";
     private const double PhoneWidthLimit = 600;
     private int _exploreAnchor;
     private int _favoritesAnchor;

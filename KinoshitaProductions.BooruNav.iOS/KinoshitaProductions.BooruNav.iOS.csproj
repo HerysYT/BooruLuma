@@ -5,7 +5,7 @@
     <SupportedOSPlatformVersion>13.0</SupportedOSPlatformVersion>
     <Nullable>enable</Nullable>
     <ApplicationId>io.github.herysyt.booruchan</ApplicationId>
-    <ApplicationTitle>Booruちゃん</ApplicationTitle>
+    <ApplicationTitle>BooruLuma</ApplicationTitle>
     <TrimMode>partial</TrimMode>
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>

@@ -45,7 +45,7 @@ public sealed partial class RemoteBooruClient
         token = deadline.Token;
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(official.BaseUri, endpoint));
         request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.UserAgent.ParseAdd("BooruChan/1.0 (https://github.com/HerysYT/BooruChan)");
+        request.Headers.UserAgent.ParseAdd("BooruLuma/1.0 (https://github.com/HerysYT/BooruLuma)");
         request.Headers.Referrer = official.BaseUri;
         if (hasUser)
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic",

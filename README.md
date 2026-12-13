@@ -1,6 +1,10 @@
-# Booruちゃん
+# BooruLuma
 
-<img src="KinoshitaProductions.BooruNav/Assets/BooruChan.png" width="96" alt="Ícone do Booruちゃん">
+**BooruLuma** (formerly BooruChan) is a free, open-source booru viewer for Windows and Android. Browse images, GIFs, videos and albums from compatible booru sites.
+
+[Download for Windows or Android](https://github.com/HerysYT/BooruLuma/releases/latest) | [Download on itch.io](https://herys.itch.io/booruchan)
+
+<img src="KinoshitaProductions.BooruNav/Assets/BooruChan.png" width="96" alt="Ícone do BooruLuma">
 
 Cliente de galerias booru para Windows e Android, com busca por tags, favoritos locais, importação/exportação e suporte a DAPI, Danbooru, e621/e926, Moebooru e fontes de álbuns.
 
@@ -8,7 +12,7 @@ Fork de [KinoshitaProductions.BooruNav.NET](https://github.com/KinoshitaProducti
 
 ## Instalação e uso
 
-- **Windows x64**. Extraia o pacote inteiro e abra `Booruちゃん.exe`. O runtime e o player VLC acompanham o pacote.
+- **Windows x64**. Extraia o pacote inteiro e abra `BooruLuma.exe`. O runtime e o player VLC acompanham o pacote.
 - **Android 12 ou mais recente**. Instale o APK. O pacote de teste usa assinatura de desenvolvimento. Vídeos tocam dentro do app. A opção de abrir a imagem original usa o navegador.
 
 A galeria abre no Safebooru na primeira execução. O seletor mantém as tags da busca ao trocar de booru. Use o **X** no campo para limpar as tags. No Windows, use **Ctrl+Z** para desfazer. Role até perto do fim da galeria para carregar mais posts automaticamente. Use sublinhado dentro de tags compostas, como `round_glasses`, e separe tags diferentes com espaços. Ao reabrir o app, a galeria volta à última busca e posição. Role para cima para recuperar os resultados anteriores.

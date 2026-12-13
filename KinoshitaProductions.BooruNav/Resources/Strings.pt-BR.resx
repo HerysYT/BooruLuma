@@ -15,7 +15,7 @@
   <data name="Welcome_Back" xml:space="preserve"><value>Voltar</value></data>
   <data name="Welcome_Next" xml:space="preserve"><value>Próximo</value></data>
   <data name="Welcome_Finish" xml:space="preserve"><value>Começar</value></data>
-  <data name="Welcome_Intro" xml:space="preserve"><value>Boas-vindas ao Booruちゃん</value></data>
+  <data name="Welcome_Intro" xml:space="preserve"><value>Boas-vindas ao BooruLuma</value></data>
   <data name="Welcome_Intro_Hint_Touch" xml:space="preserve"><value>Toque em Próximo para começar.</value></data>
   <data name="Gallery_Ready" xml:space="preserve"><value>Busque por tags ou deixe o campo vazio para ver os posts recentes.</value></data>
   <data name="Gallery_Search" xml:space="preserve"><value>Buscar</value></data>

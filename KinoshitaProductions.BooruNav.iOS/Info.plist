@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>Booruちゃん</string>
+	<string>BooruLuma</string>
 	<key>CFBundleIdentifier</key>
 	<string>io.github.herysyt.booruchan</string>
 	<key>CFBundleShortVersionString</key>
