@@ -104,6 +104,7 @@ public class GalleryActionsTests
         var model = fixture.CreateModel();
         await model.SearchAsync();
         var view = new MainView { DataContext = model };
+        view.Classes.Add("mobile");
         var window = new Window { Width = 390, Height = 760, Content = view };
         window.Show();
         try
@@ -122,6 +123,20 @@ public class GalleryActionsTests
             model.BulkSelectedCount.ShouldBe(1);
             model.HasSelection.ShouldBeFalse();
 
+            // Start fresh pointer gestures after releasing the held image, as a phone tap does.
+            var secondTile = view.FindControl<ScrollViewer>("GalleryScroll").ShouldNotBeNull()
+                .GetVisualDescendants().OfType<Button>().Last(button => button.Classes.Contains("tile"));
+            Tap(secondTile);
+            model.BulkSelectedCount.ShouldBe(2);
+            model.HasSelection.ShouldBeFalse();
+            Tap(tile);
+            model.BulkSelectedCount.ShouldBe(1);
+            tile.DataContext.ShouldBeOfType<GalleryTile>().IsBulkSelected.ShouldBeFalse();
+            Tap(tile);
+            model.BulkSelectedCount.ShouldBe(2);
+            Tap(secondTile);
+            model.BulkSelectedCount.ShouldBe(1);
+
             var saved = model.Rows[0].Tiles[1];
             saved.IsDownloaded = true;
             model.SelectAllBulkPosts();
@@ -134,6 +149,15 @@ public class GalleryActionsTests
             model.IsBulkSelecting.ShouldBeTrue();
         }
         finally { window.Close(); }
+
+        void Tap(Control control)
+        {
+            var point = control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)
+                .ShouldNotBeNull();
+            window.MouseDown(point, MouseButton.Left);
+            window.MouseUp(point, MouseButton.Left);
+            Dispatcher.UIThread.RunJobs();
+        }
     }
 
     [AvaloniaFact]

@@ -86,7 +86,7 @@ public partial class MainViewModel
                     UpdateSearchResultsStatus();
                     if (preservePosition && visibleAdded)
                     {
-                        _resumeTileIndex = Math.Max(0, _visibleSearchTiles.FindIndex(tile => tile.Post.Id == anchorId));
+                        _resumeTileIndex = Math.Max(0, FindSearchTileIndex(anchorId));
                         _resumeRowFraction = fraction;
                         ++GalleryResumeVersion;
                         OnPropertyChanged(nameof(GalleryResumeVersion));

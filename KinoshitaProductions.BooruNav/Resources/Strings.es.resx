@@ -337,6 +337,7 @@
   <data name="DownloadHistory_Summary" xml:space="preserve"><value>{0} guardados · {1} omitidos · {2} fallidos</value></data>
   <data name="Booru_NozomiContentNotice" xml:space="preserve"><value>Nozomi puede mostrar contenido para adultos. Este sitio carece de filtro por clasificación.</value></data>
   <data name="Booru_HitomiContentNotice" xml:space="preserve"><value>Hitomi puede mostrar contenido para adultos. Este sitio carece de filtro por clasificación. Selecciona una portada para abrir las páginas del álbum.</value></data>
+  <data name="Booru_PixivNotice" xml:space="preserve"><value>Busca obras públicas para todas las edades por etiqueta o pega el enlace de la obra. Toca la portada para abrir sus páginas.</value></data>
   <data name="Booru_NhentaiContentNotice" xml:space="preserve"><value>nhentai.net puede mostrar contenido para adultos. El filtro por clasificación no está disponible en esta app. Selecciona una portada para abrir las páginas del álbum. Puedes introducir una clave de API opcional en Credenciales de la API.</value></data>
   <data name="Album_Loading" xml:space="preserve"><value>Cargando páginas del álbum…</value></data>
   <data name="Album_LoadFailed" xml:space="preserve"><value>No se pudieron cargar las páginas del álbum. Inténtalo de nuevo.</value></data>
@@ -351,4 +352,21 @@
   <data name="Gallery_LoadPrevious" xml:space="preserve"><value>Cargar resultados anteriores</value></data>
   <data name="Player_PreparingVideo1080" xml:space="preserve"><value>Preparando reproducción en 1080p…</value></data>
   <data name="Player_VideoOriginalFallback" xml:space="preserve"><value>No se pudo reducir el vídeo. Cargando el original…</value></data>
+  <data name="Copies_Group" xml:space="preserve"><value>Agrupar duplicados</value></data>
+  <data name="Copies_View" xml:space="preserve"><value>Ver copias</value></data>
+  <data name="Copies_Find" xml:space="preserve"><value>Buscar similares</value></data>
+  <data name="Copies_Suggestions" xml:space="preserve"><value>Posibles copias</value></data>
+  <data name="Copies_Checking" xml:space="preserve"><value>Comparando miniaturas cargadas…</value></data>
+  <data name="Copies_Empty" xml:space="preserve"><value>No hay copias similares entre los resultados cargados.</value></data>
+  <data name="Copies_Hint" xml:space="preserve"><value>Compara las versiones antes de elegir. Puede haber pequeñas ediciones o audio diferente.</value></data>
+  <data name="Copies_Open" xml:space="preserve"><value>Abrir {0} × {1}</value></data>
+  <data name="Copies_Failed" xml:space="preserve"><value>No se pudieron comparar los resultados cargados.</value></data>
+  <data name="Copies_OpenUnknown" xml:space="preserve"><value>Abrir versión</value></data>
+  <data name="Copies_Position" xml:space="preserve"><value>Versión {0}/{1}</value></data>
+  <data name="Copies_Next" xml:space="preserve"><value>Siguiente versión de esta imagen</value></data>
+  <data name="Copies_DownloadAll" xml:space="preserve"><value>Descargar todas las versiones</value></data>
+<data name="DownloadHistory_Refresh" xml:space="preserve"><value>Actualizar</value></data>
+<data name="DownloadHistory_Files" xml:space="preserve"><value>Archivos guardados</value></data>
+<data name="DownloadHistory_Skipped" xml:space="preserve"><value>Ya descargado</value></data>
+<data name="DownloadHistory_Recovered" xml:space="preserve"><value>No se pudo leer parte del historial anterior. Se guardó una copia y se pueden registrar nuevas descargas.</value></data>
 </root>

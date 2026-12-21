@@ -59,9 +59,12 @@ public partial class MainView
     private async Task<DownloadFolderFiles> ReadQueueFolderFilesAsync(IStorageFolder folder, string? localPath,
         CancellationToken token)
     {
-        if (_queueFolderFiles is not null && _queueFolderId == folder.Path.AbsoluteUri) return _queueFolderFiles;
-        var files = await DownloadFolderFiles.ReadAsync(folder, localPath, token);
-        _queueFolderId = folder.Path.AbsoluteUri;
+        token.ThrowIfCancellationRequested();
+        var folderId = folder.Path.AbsoluteUri;
+        if (_queueFolderFiles is not null && _queueFolderId == folderId) return _queueFolderFiles;
+        var files = await GetCurrentFolderSnapshotAsync(folderId, token) ??
+            await DownloadFolderFiles.ReadAsync(folder, localPath, token);
+        _queueFolderId = folderId;
         _queueFolderFiles = files;
         return files;
     }

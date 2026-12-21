@@ -224,6 +224,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
             return;
         }
         _prepared = true;
+        _player!.Looping = true;
         _surface.SetVideoSize(_player!.VideoWidth, _player.VideoHeight);
         ApplyPlayback();
     });
@@ -247,12 +248,14 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         Publish();
     }
 
-    private void OnCompleted(object? sender, EventArgs e)
+    private void OnCompleted(object? sender, EventArgs e) => Guard(() =>
     {
         if (!ReferenceEquals(sender, _player)) return;
-        _phase = VideoPlaybackPhase.Ended;
-        Publish();
-    }
+        // Some providers still deliver completion when seeking to the end of a looping clip.
+        _player!.SeekTo(0, MediaPlayerSeekMode.ClosestSync);
+        _phase = VideoPlaybackPhase.Paused;
+        ApplyPlayback();
+    });
 
     private void OnError(object? sender, MediaPlayer.ErrorEventArgs e)
     {

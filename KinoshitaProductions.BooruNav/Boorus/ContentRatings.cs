@@ -121,7 +121,7 @@ public static class ContentRatings
     }
 
     private static bool IsSafeOnly(BooruSite site) =>
-        BooruSite.KnownFor(site.BaseUri) is { } known && (known == BooruSite.E926 || known == BooruSite.KonachanSafe);
+        BooruSite.KnownFor(site.BaseUri) is { } known && (known == BooruSite.E926 || known == BooruSite.KonachanSafe || known == BooruSite.Pixiv);
 
     private static bool UsesFourRatings(BooruSite site) => site.Engine == BooruEngine.Danbooru ||
         IsSafebooru(site) || site.BaseUri.Host is "gelbooru.com" or "www.gelbooru.com";

@@ -27,7 +27,6 @@ public partial class MainViewModel : ViewModelBase
     private string _activeQuery = "";
     private string _searchStatus;
     private int _nextOffset;
-    private int _pagesWithoutNewPosts;
     private int _mediaIndex;
     private int _selectedTileIndex = -1;
     private GalleryTile? _selectedTile;
@@ -110,13 +109,14 @@ public partial class MainViewModel : ViewModelBase
         _firstOffset = _nextOffset;
         _previousPageNeedsAction = false;
         NotifyPreviousPageState();
-        _pagesWithoutNewPosts = 0;
         PageScanPaused = false;
         _tiles.Clear();
         _visibleSearchTiles.Clear();
         _seen.Clear();
         if (!IsFavoritesView)
             RebuildRows();
+        else
+            ResetDuplicateGroups();
         ClosePreview();
         if (SupportsRatings && ContentRatings.GetSelection(ActiveSite) == ContentRatingFilter.None)
         {
@@ -144,11 +144,7 @@ public partial class MainViewModel : ViewModelBase
 
         using var request = new CancellationTokenSource();
         _request = request;
-        if (PageScanPaused)
-        {
-            _pagesWithoutNewPosts = 0;
-            PageScanPaused = false;
-        }
+        PageScanPaused = false;
         IsLoading = true;
         LoadFailed = false;
         RequiresCredentials = false;
@@ -160,38 +156,51 @@ public partial class MainViewModel : ViewModelBase
             if (_request != request) return;
             var site = ActiveSite;
             var ratings = ContentRatings.GetSelection(site);
-            var limit = _tiles.Count == 0 && SupportsRatings && ratings != ContentRatings.Available(site) ? 3 : 1;
-            var offset = _nextOffset;
-            var page = site.Engine == BooruEngine.Nozomi
-                ? await _client.SearchAsync(_activeQuery, offset, _activeQuery.Length > 0 ? 64 : offset == 0 ? 30 : 48, request.Token)
-                : await (_remote ?? throw new InvalidOperationException()).SearchAsync(site, _activeQuery, offset, 30, ratings, request.Token);
-            for (var checkedPages = 1; checkedPages < limit && _request == request && page.Posts.Count == 0 &&
-                page.HasMore && page.NextOffset > offset; checkedPages++)
+            var initialVisibleCount = _visibleSearchTiles.Count;
+            var repeatedPages = 0;
+            // Fill a useful batch even when server pages are mostly hidden by local filters.
+            // Restoring an anchor reads its own page first, preserving the saved position.
+            var pageLimit = IsRestoringGallery ? 1 : 32;
+            for (var checkedPages = 0; checkedPages < pageLimit; checkedPages++)
             {
-                offset = page.NextOffset;
-                page = await _remote!.SearchAsync(site, _activeQuery, offset, 30, ratings, request.Token);
-            }
-            if (_request != request)
-                return;
+                request.Token.ThrowIfCancellationRequested();
+                var offset = _nextOffset;
+                var page = site.Engine == BooruEngine.Nozomi
+                    ? await _client.SearchAsync(_activeQuery, offset, _activeQuery.Length > 0 ? 64 : offset == 0 ? 30 : 48, request.Token)
+                    : await (_remote ?? throw new InvalidOperationException()).SearchAsync(site, _activeQuery, offset, 30, ratings, request.Token);
+                if (_request != request) return;
 
-            var loadedCount = _visibleSearchTiles.Count;
-            foreach (var post in page.Posts)
-            {
-                if (_seen.Add(post.Id))
+                var seenCount = _seen.Count;
+                foreach (var post in page.Posts)
                 {
-                    _postPageOffsets[post.Id] = offset;
-                    AddTile(new GalleryTile(post) { IsFavorite = _favoriteIds.Contains((post.SiteId, post.Id)) });
+                    if (_seen.Add(post.Id))
+                    {
+                        _postPageOffsets[post.Id] = offset;
+                        AddTile(new GalleryTile(post) { IsFavorite = _favoriteIds.Contains((post.SiteId, post.Id)) });
+                    }
                 }
-            }
-            OnPropertyChanged(nameof(IsEmpty));
-            OnPropertyChanged(nameof(HasNextPost));
+                if (GroupDuplicates && SelectedPost is not null && !IsFavoritesView)
+                    UpdateSelectedTile();
+                OnPropertyChanged(nameof(IsEmpty));
+                OnPropertyChanged(nameof(HasNextPost));
 
-            HasMore = page.HasMore && page.NextOffset > offset;
-            _pagesWithoutNewPosts = _visibleSearchTiles.Count == loadedCount ? _pagesWithoutNewPosts + 1 : 0;
-            PageScanPaused = HasMore && _pagesWithoutNewPosts >= 3;
-            _nextOffset = page.NextOffset;
-            UpdateSearchResultsStatus();
+                HasMore = page.HasMore && page.NextOffset > offset;
+                _nextOffset = page.NextOffset;
+                repeatedPages = page.Posts.Count > 0 && _seen.Count == seenCount ? repeatedPages + 1 : 0;
+                UpdateSearchResultsStatus();
+                if (!HasMore || !CanShowMore || _visibleSearchTiles.Count - initialVisibleCount >= 30)
+                    break;
+                if (repeatedPages >= 2 || checkedPages + 1 == pageLimit)
+                {
+                    PageScanPaused = !IsRestoringGallery;
+                    break;
+                }
+                // Give input/rendering a turn and pace requests even for cached synchronous pages.
+                await Task.Delay(100, request.Token);
+                if (_request != request) return;
+            }
         }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
         catch (BooruAuthenticationException)
         {
             if (_request == request)
@@ -246,8 +255,10 @@ public partial class MainViewModel : ViewModelBase
 
     private void RebuildRows()
     {
+        ResetDuplicateGroups();
         _visibleSearchTiles.Clear();
-        _visibleSearchTiles.AddRange(_tiles.Where(tile => !IsPostBlocked(tile.Post) && MatchesAspect(tile.Post)));
+        foreach (var tile in _tiles.Where(tile => !IsPostBlocked(tile.Post) && MatchesAspect(tile.Post)))
+            AddVisibleSearchTile(tile, updateRows: false);
         _visibleFavoriteTiles.Clear();
         _visibleFavoriteTiles.AddRange(_favoriteTiles.Where(tile => !IsPostBlocked(tile.Post)));
         var tiles = VisibleTiles;
@@ -268,11 +279,7 @@ public partial class MainViewModel : ViewModelBase
         UpdateTileDownloadState(tile);
         _tiles.Add(tile);
         if (IsPostBlocked(tile.Post) || !MatchesAspect(tile.Post)) return;
-        _visibleSearchTiles.Add(tile);
-        if (IsFavoritesView) return;
-        if (Rows.Count == 0 || Rows[^1].Tiles.Count == Columns)
-            Rows.Add(new GalleryRow(Columns));
-        Rows[^1].Tiles.Add(tile);
+        AddVisibleSearchTile(tile, updateRows: !IsFavoritesView);
     }
 
     public void ShowPreview(NozomiPost post)
@@ -326,11 +333,15 @@ public partial class MainViewModel : ViewModelBase
         var tiles = VisibleTiles;
         _selectedTileIndex = SelectedPost is { } post
             ? tiles.FindIndex(tile => tile.Post.Id == post.Id && tile.Post.SiteId == post.SiteId) : -1;
+        if (_selectedTileIndex < 0 && GroupDuplicates && !IsFavoritesView && SelectedPost is { } copy &&
+            copy.SiteId == ActiveSite.Id)
+            _selectedTileIndex = FindSearchTileIndex(copy.Id);
         _selectedTile = _selectedTileIndex >= 0 ? tiles[_selectedTileIndex] : null;
         if (_selectedTile is not null)
             _selectedTile.IsSelected = true;
         OnPropertyChanged(nameof(HasPreviousPost));
         OnPropertyChanged(nameof(HasNextPost));
+        OnPropertyChanged(nameof(CanFindSimilarCopies));
     }
 
     [RelayCommand]

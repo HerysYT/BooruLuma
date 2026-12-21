@@ -38,7 +38,6 @@ public partial class MainViewModel
                 ClosePreview();
         }
 
-        _pagesWithoutNewPosts = 0;
         PageScanPaused = false;
         RebuildRows();
         if (!IsLoading && !LoadFailed && !RequiresCredentials)

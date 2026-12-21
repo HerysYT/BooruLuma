@@ -9,6 +9,7 @@ using Avalonia.Input.Raw;
 using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using KinoshitaProductions.BooruNav.Boorus;
 using KinoshitaProductions.BooruNav.Localization;
 using KinoshitaProductions.BooruNav.Nozomi;
@@ -21,6 +22,56 @@ namespace KinoshitaProductions.BooruNav.UiTests;
 
 public class MobileGalleryTests
 {
+    [AvaloniaFact]
+    public async Task Phone_can_enable_duplicate_groups_and_open_a_lower_resolution_copy()
+    {
+        using var nozomi = new NozomiClient();
+        using var http = new HttpClient(new GalleryFixture(varySizes: true, includeCopies: true));
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http));
+        await model.SearchAsync();
+        var view = new MainView { DataContext = model };
+        view.Classes.Add("mobile");
+        var window = new Window { Width = 320, Height = 760, Content = view };
+        window.Show();
+        try
+        {
+            var filter = view.FindControl<Button>("RatingButton").ShouldNotBeNull();
+            Click(window, filter);
+            var flyout = filter.Flyout.ShouldBeOfType<Flyout>();
+            // The option is no longer offered in the filter panel.
+            ((Control)flyout.Content!).GetLogicalDescendants().OfType<CheckBox>()
+                .ShouldNotContain(check => check.Name == "GroupDuplicates");
+            model.SetGroupDuplicates(true);
+            flyout.Hide();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var action = view.GetVisualDescendants().OfType<Button>()
+                .Single(button => button.Classes.Contains("copies-action") && button.IsEffectivelyVisible);
+            model.ToggleBulkSelection();
+            Dispatcher.UIThread.RunJobs();
+            action.IsEffectivelyVisible.ShouldBeFalse();
+            model.ToggleBulkSelection();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            AssertReachable(action, view);
+            Click(window, action);
+            model.SelectedPost.ShouldBeNull();
+            var overlay = view.FindControl<Grid>("CopiesOverlay").ShouldNotBeNull();
+            overlay.IsEffectivelyVisible.ShouldBeTrue();
+            var copies = view.FindControl<ListBox>("CopiesResults").ShouldNotBeNull();
+            copies.Items.Count.ShouldBe(2);
+            window.UpdateLayout();
+            var rows = copies.GetVisualDescendants().OfType<Button>()
+                .Where(button => button.Classes.Contains("copy-result")).ToArray();
+            rows.Length.ShouldBe(2);
+            Click(window, rows[1]);
+            overlay.IsVisible.ShouldBeFalse();
+            model.SelectedPost.ShouldNotBeNull().Id.ShouldBe(2u);
+        }
+        finally { window.Close(); }
+    }
+
     [AvaloniaTheory]
     [InlineData(320)]
     [InlineData(900)]
@@ -69,7 +120,7 @@ public class MobileGalleryTests
     }
 
     [AvaloniaFact]
-    public async Task Aspect_filter_can_continue_after_a_page_without_matches()
+    public async Task Aspect_filter_continues_automatically_after_a_page_without_matches()
     {
         using var nozomi = new NozomiClient();
         using var pages = new AspectPages();
@@ -80,9 +131,6 @@ public class MobileGalleryTests
         pages.Requests.ShouldBe(0);
 
         model.SetAspectFilter(GalleryAspectFilter.Portrait);
-        await model.LoadNextAsync();
-        model.Rows.ShouldBeEmpty();
-        model.CanShowMore.ShouldBeTrue();
         await model.LoadNextAsync();
         model.Rows.SelectMany(row => row.Tiles).Single().Post.Id.ShouldBe(31u);
         model.CanShowMore.ShouldBeFalse();
@@ -360,7 +408,7 @@ public class MobileGalleryTests
         Dispatcher.UIThread.RunJobs();
     }
 
-    private sealed class GalleryFixture(bool varySizes = false) : HttpMessageHandler
+    private sealed class GalleryFixture(bool varySizes = false, bool includeCopies = false) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -368,6 +416,7 @@ public class MobileGalleryTests
             var posts = Enumerable.Range(1, varySizes ? sizes.Length : 12).Select(id => new
             {
                 id, file_url = $"https://media.invalid/{id}.jpg",
+                md5 = includeCopies && id <= 2 ? "0123456789abcdef0123456789abcdef" : "",
                 rating = "s", width = varySizes ? sizes[id - 1].Item1 : 640,
                 height = varySizes ? sizes[id - 1].Item2 : 480, tags = "landscape"
             });

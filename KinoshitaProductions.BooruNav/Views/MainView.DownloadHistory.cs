@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using KinoshitaProductions.BooruNav.Media;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace KinoshitaProductions.BooruNav.Views;
 
@@ -15,8 +16,9 @@ public partial class MainView
     private IInputElement? _focusBeforeDownloadHistory;
     private bool _historyCloseWired;
 
-    private DownloadHistoryStore HistoryStore => _downloadHistory ??= new DownloadHistoryStore(Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BooruNav", "download-history.json"));
+    private DownloadHistoryStore HistoryStore => _downloadHistory ??= App.Services?.GetService<DownloadHistoryStore>() ??
+        new DownloadHistoryStore(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "BooruNav", "download-history.json"));
 
     private async void OnOpenDownloadHistory(object? sender, RoutedEventArgs e)
     {
@@ -55,7 +57,10 @@ public partial class MainView
 
     private async Task RecordDownloadHistoryAsync(DownloadHistoryEntry entry)
     {
-        try { await HistoryStore.AppendAsync(entry); }
+        try
+        {
+            await HistoryStore.AppendAsync(entry);
+        }
         catch (Exception error)
         {
             Trace.TraceWarning("Unable to save download history: {0}", error.GetType().Name);

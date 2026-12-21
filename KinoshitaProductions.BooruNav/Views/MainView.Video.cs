@@ -24,6 +24,7 @@ public partial class MainView
     private int _lastAudibleVideoVolume = 50;
     private bool _updatingVideoSeek;
     private bool _togglingPlayback;
+    private bool _videoPausedByUser;
     private bool _previewWasOpen;
     private bool _previewOptionsOpen;
     private readonly DispatcherTimer _previewSeekDelay = new() { Interval = TimeSpan.FromMilliseconds(150) };
@@ -76,7 +77,7 @@ public partial class MainView
                 RefreshPreviewVideoSurface();
             };
         }
-        foreach (var overlay in new Control[] { DownloadHistoryOverlay, SearchLibraryOverlay, TagBlocksOverlay })
+        foreach (var overlay in new Control[] { DownloadHistoryOverlay, SearchLibraryOverlay, TagBlocksOverlay, CopiesOverlay })
             overlay.PropertyChanged += (_, change) =>
             {
                 if (change.Property == IsVisibleProperty)
@@ -164,15 +165,34 @@ public partial class MainView
             session = factory();
             _videoSession = session;
             _videoMuted = model.StartVideosMuted;
-            _videoStateHandler = state => Dispatcher.UIThread.Post(() =>
+            var stateGate = new object();
+            VideoPlaybackState? pendingState = null;
+            var stateScheduled = false;
+            _videoStateHandler = state =>
             {
-                if (ReferenceEquals(_videoSession, session))
-                    ShowPreviewVideoState(state);
-            }, DispatcherPriority.Background);
+                lock (stateGate)
+                {
+                    pendingState = state;
+                    if (stateScheduled) return;
+                    stateScheduled = true;
+                }
+                Dispatcher.UIThread.Post(() =>
+                {
+                    VideoPlaybackState? latest;
+                    lock (stateGate)
+                    {
+                        latest = pendingState;
+                        stateScheduled = false;
+                    }
+                    if (ReferenceEquals(_videoSession, session) && latest is not null)
+                        ShowPreviewVideoState(latest);
+                }, DispatcherPriority.Background);
+            };
             session.StateChanged += _videoStateHandler;
             PreviewVideoSurface.Content = session.Surface;
             RefreshPreviewVideoSurface();
             UpdatePreviewAudioControls();
+            ShowPreviewVideoState(loading);
             await session.StartAsync(model.SelectedMedia!, _videoMuted ? 0 : model.VideoVolume);
         }
         catch (Exception error)
@@ -188,6 +208,7 @@ public partial class MainView
         var session = _videoSession;
         _videoSession = null;
         _togglingPlayback = false;
+        _videoPausedByUser = false;
         _previewSeekDelay.Stop();
         _previewVolumeUpdate.Stop();
         if (session is not null)
@@ -222,10 +243,12 @@ public partial class MainView
 
     private async Task TogglePreviewPlaybackAsync()
     {
-        if (_videoSession is not { } session || _togglingPlayback || _videoPhase == VideoPlaybackPhase.Loading)
+        if (_videoSession is not { } session || _togglingPlayback)
             return;
         _togglingPlayback = true;
-        var pause = _videoPhase == VideoPlaybackPhase.Playing;
+        var pause = !_videoPausedByUser && _videoPhase is (VideoPlaybackPhase.Playing or VideoPlaybackPhase.Loading);
+        _videoPausedByUser = pause;
+        SetPreviewPlayLabel(pause ? "Player_Play" : "Player_Pause");
         if (_videoPhase is VideoPlaybackPhase.Ended or VideoPlaybackPhase.Failed)
         {
             ShowPreviewVideoState(new VideoPlaybackState(VideoPlaybackPhase.Loading));
@@ -291,14 +314,16 @@ public partial class MainView
 
     private void ShowPreviewVideoState(VideoPlaybackState state)
     {
+        var phaseChanged = _videoPhase != state.Phase;
         _videoPhase = state.Phase;
         var loading = state.Phase == VideoPlaybackPhase.Loading;
         var failed = state.Phase == VideoPlaybackPhase.Failed;
         RefreshPreviewVideoSurface();
-        PreviewPlayButton.IsEnabled = !loading;
-        SetPreviewPlayLabel(state.Phase == VideoPlaybackPhase.Playing ? "Player_Pause" : "Player_Play");
+        PreviewPlayButton.IsEnabled = _videoSession is not null || !loading;
+        SetPreviewPlayLabel(!_videoPausedByUser && state.Phase is (VideoPlaybackPhase.Playing or VideoPlaybackPhase.Loading)
+            ? "Player_Pause" : "Player_Play");
         PreviewVideoTimeline.IsVisible = true;
-        UpdatePreviewAudioControls();
+        if (phaseChanged) UpdatePreviewAudioControls();
         PreviewVideoSeek.IsEnabled = state.Duration > TimeSpan.Zero && !failed && !loading;
         if (!_previewSeekDelay.IsEnabled)
         {
@@ -339,7 +364,8 @@ public partial class MainView
     private void RefreshPreviewVideoSurface()
     {
         var show = _videoSession is not null && _videoPhase != VideoPlaybackPhase.Failed && !_previewOptionsOpen &&
-            !DownloadHistoryOverlay.IsVisible && !SearchLibraryOverlay.IsVisible && !TagBlocksOverlay.IsVisible;
+            !DownloadHistoryOverlay.IsVisible && !SearchLibraryOverlay.IsVisible && !TagBlocksOverlay.IsVisible &&
+            !CopiesOverlay.IsVisible;
         PreviewVideoSurface.IsVisible = show;
         PreviewPoster.IsVisible = !show;
     }

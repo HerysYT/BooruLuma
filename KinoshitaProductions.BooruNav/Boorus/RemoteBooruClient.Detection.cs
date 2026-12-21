@@ -28,7 +28,7 @@ public sealed partial class RemoteBooruClient
         var known = BooruSite.KnownFor(baseUri);
         if (known == BooruSite.Rule34)
             return new BooruApiDetection(BooruEngine.Dapi, true);
-        if (known?.Engine is BooruEngine.Nozomi or BooruEngine.Hitomi or BooruEngine.Nhentai or BooruEngine.E621 or BooruEngine.Moebooru)
+        if (known?.Engine is BooruEngine.Nozomi or BooruEngine.Hitomi or BooruEngine.Pixiv or BooruEngine.Nhentai or BooruEngine.E621 or BooruEngine.Moebooru)
             return new BooruApiDetection(known.Engine, false);
 
         var engines = baseUri.Host.EndsWith(".donmai.us", StringComparison.OrdinalIgnoreCase)

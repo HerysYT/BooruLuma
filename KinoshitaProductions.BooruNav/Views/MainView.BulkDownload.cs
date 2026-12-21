@@ -34,6 +34,17 @@ public partial class MainView
             total, model.ActiveSite.Name);
     }
 
+    private async void OnDownloadAllCopies(object? sender, RoutedEventArgs e)
+    {
+        if (Gallery is not { HasSelectedCopies: true, SelectedPost: { } selected } model)
+            return;
+        PreviewOptionsButton.Flyout?.Hide();
+        var posts = model.GetCopies(selected).ToArray();
+        await RunBulkDownloadAsync(model, (retry, token) => BulkMediaDownload.FromPosts(posts, token,
+            (post, cancellation) => retry.ExecuteAsync(next => model.ResolveAlbumAsync(post, next), cancellation)),
+            posts.Sum(post => post.MediaItems.Count), model.ActiveSite.Name);
+    }
+
     private async void OnDownloadBulkTags(object? sender, RoutedEventArgs e)
     {
         if (Gallery is not { IsFavoritesView: false } model)
@@ -81,7 +92,11 @@ public partial class MainView
             return;
         }
 
-        var summary = new BulkDownloadProgress();
+        var recentFiles = new Queue<string>();
+        var historySync = new object();
+        var capturedProgress = new BulkDownloadProgress();
+        var lastProgressReport = Stopwatch.GetTimestamp();
+        var acceptsProgress = true;
         DownloadHistoryOutcome? historyOutcome = null;
         string? historyName = null;
         string Describe(BulkDownloadProgress counts) => string.Format(text.CurrentLanguage, text.Get("Bulk_Summary"),
@@ -95,58 +110,93 @@ public partial class MainView
                 CancelDownloadQueue();
                 return;
             }
+            historyOutcome = DownloadHistoryOutcome.Failed;
             cancellation.Token.ThrowIfCancellationRequested();
             var localPath = UsesDocumentDownloadFolder ? null : folder.TryGetLocalPath();
-            var files = await ReadQueueFolderFilesAsync(folder, localPath, cancellation.Token);
+            var folderId = folder.Path.AbsoluteUri;
             _downloadFolder = localPath;
             model.CanShowDownloadFolder = localPath is not null;
             model.DownloadProgress = 0;
-            model.DownloadIndeterminate = total is null;
+            model.DownloadIndeterminate = true;
             model.IsDownloading = true;
-            historyOutcome = DownloadHistoryOutcome.Failed;
             model.ActionMessage = text.Get("Bulk_Starting");
             var background = await StartQueueBackgroundDownloadAsync(cancellation);
             background?.Report(0, total);
+            var files = await ReadQueueFolderFilesAsync(folder, localPath, cancellation.Token);
+            model.DownloadIndeterminate = total is null;
 
-            var progress = new Progress<BulkDownloadProgress>(counts =>
+            void UpdateProgress(BulkDownloadProgress counts)
             {
-                if (!ReferenceEquals(_downloadCancellation, cancellation))
-                    return;
-                summary = counts;
-                model.ActionMessage = Describe(counts);
                 var completed = counts.Saved + counts.Skipped + counts.Failed;
                 background?.Report(completed, total);
                 if (total > 0)
                     model.DownloadProgress = 100.0 * completed / total.Value;
+            }
+
+            IProgress<BulkDownloadProgress> progress = new Progress<BulkDownloadProgress>(counts =>
+            {
+                if (!acceptsProgress || cancellation.IsCancellationRequested) return;
+                model.ActionMessage = Describe(counts);
+                UpdateProgress(counts);
             });
             var retry = new DownloadRetry();
-            summary = await BulkMediaDownload.RunAsync(items(retry, cancellation.Token), async (item, token) =>
+            var summary = await BulkMediaDownload.RunAsync(items(retry, cancellation.Token), async (item, token) =>
             {
                 if (model.IsPostBlocked(item.Post)) return BulkDownloadOutcome.Skipped;
+                string? fileName = null;
+                if (!isBulk)
+                    historyName = DownloadFileNames.Canonical(item.Post, item.Media, item.MediaNumber);
                 var original = await ResolveOriginalMediaAsync(item.Post, item.Media, sites, token)
                     .ConfigureAwait(false);
-                return await SaveBulkItemCoreAsync(downloader, folder, localPath, item with { Media = original }, token,
+                var result = await SaveBulkItemCoreAsync(downloader, folder, localPath, item with { Media = original }, token,
                     files, name =>
                     {
-                        if (!isBulk) historyName = name;
-                        MarkDownloadPresent(folder.Path.AbsoluteUri, name, item.Post);
+                        fileName = name;
+                        files.Add(name);
+                        MarkDownloadPresent(folderId, name, item.Post);
                     }).ConfigureAwait(false);
-            }, progress, cancellation.Token, retry);
+                if (fileName is not null)
+                {
+                    if (!isBulk)
+                        historyName = fileName;
+                    else if (result == BulkDownloadOutcome.Saved)
+                    {
+                        lock (historySync)
+                        {
+                            if (recentFiles.Count == DownloadHistoryStore.MaximumRecentFiles)
+                                recentFiles.Dequeue();
+                            recentFiles.Enqueue(fileName);
+                        }
+                    }
+                }
+                return result;
+            }, new SynchronousDownloadProgress(counts =>
+            {
+                // Keep exact history totals while limiting progress updates on the UI thread.
+                capturedProgress = counts;
+                if (Stopwatch.GetElapsedTime(lastProgressReport) < TimeSpan.FromMilliseconds(200)) return;
+                lastProgressReport = Stopwatch.GetTimestamp();
+                progress.Report(counts);
+            }), cancellation.Token, retry);
+            acceptsProgress = false;
+            UpdateProgress(summary);
             model.ActionMessage = !isBulk && historyName is not null
                 ? summary.Saved > 0
                     ? string.Format(text.CurrentLanguage, text.Get("Library_DownloadSaved"), historyName)
                     : text.Get("Library_AlreadyDownloaded")
                 : Describe(summary);
-            historyOutcome = summary.Failed == 0 ? DownloadHistoryOutcome.Succeeded : DownloadHistoryOutcome.Failed;
+            historyOutcome = summary.Failed > 0 ? DownloadHistoryOutcome.Failed
+                : summary.Saved == 0 && summary.Skipped > 0 ? DownloadHistoryOutcome.Skipped
+                : DownloadHistoryOutcome.Succeeded;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             if (historyOutcome is not null) historyOutcome = DownloadHistoryOutcome.Canceled;
-            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_Canceled"), Describe(summary));
+            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_Canceled"), Describe(capturedProgress));
         }
         catch (BooruAuthenticationException)
         {
-            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_Credentials"), siteName, Describe(summary));
+            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_Credentials"), siteName, Describe(capturedProgress));
         }
         catch (UnauthorizedAccessException)
         {
@@ -154,19 +204,30 @@ public partial class MainView
         }
         catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.TooManyRequests)
         {
-            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_RateLimited"), Describe(summary));
+            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_RateLimited"), Describe(capturedProgress));
         }
         catch (Exception error)
         {
             Trace.TraceWarning("Bulk download stopped: {0}", error.GetType().Name);
-            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_Interrupted"), Describe(summary));
+            model.ActionMessage = string.Format(text.CurrentLanguage, text.Get("Bulk_Interrupted"), Describe(capturedProgress));
         }
         finally
         {
+            acceptsProgress = false;
             if (historyOutcome is { } outcome)
+            {
                 await RecordDownloadHistoryAsync(new DownloadHistoryEntry(DateTimeOffset.UtcNow, siteName,
-                    historyName, isBulk, outcome, summary.Saved, summary.Skipped, summary.Failed));
+                    historyName, isBulk, outcome, capturedProgress.Saved, capturedProgress.Skipped, capturedProgress.Failed)
+                {
+                    RecentFiles = recentFiles.Count > 0 ? recentFiles.Reverse().ToArray() : null
+                });
+            }
         }
+    }
+
+    private sealed class SynchronousDownloadProgress(Action<BulkDownloadProgress> report) : IProgress<BulkDownloadProgress>
+    {
+        public void Report(BulkDownloadProgress value) => report(value);
     }
 
     private static Task<BulkDownloadOutcome> SaveBulkItemAsync(MediaDownloader downloader, IStorageFolder folder,
@@ -197,8 +258,13 @@ public partial class MainView
         if (item.Media.HasOriginal != true)
             throw new OriginalMediaUnavailableException();
         var name = DownloadFileNames.Canonical(item.Post, item.Media, item.MediaNumber);
-        var existing = await DownloadFileNames.FindExistingAsync(folder, localFolder, item.Post, item.Media,
-            item.MediaNumber, token, files).ConfigureAwait(false);
+        // A document provider may enumerate its directory for each name lookup.
+        // Recheck the destination before creating a document, including external changes during the transfer.
+        var checkBeforeTransfer = localFolder is not null || files is null || files.Contains(item.Post, item.Media, item.MediaNumber);
+        var existing = checkBeforeTransfer
+            ? await DownloadFileNames.FindExistingAsync(folder, localFolder, item.Post, item.Media,
+                item.MediaNumber, token, files).ConfigureAwait(false)
+            : null;
         if (existing is not null)
         {
             onPresent?.Invoke(existing);
@@ -213,8 +279,10 @@ public partial class MainView
         {
             folder = albumFolder;
             localFolder = localFolder is null ? null : Path.Combine(localFolder, albumFolder.Name);
-            existing = await DownloadFileNames.FindExistingAsync(folder, localFolder, item.Post, item.Media,
-                item.MediaNumber, token, files).ConfigureAwait(false);
+            existing = checkBeforeTransfer
+                ? await DownloadFileNames.FindExistingAsync(folder, localFolder, item.Post, item.Media,
+                    item.MediaNumber, token, files).ConfigureAwait(false)
+                : null;
             if (existing is not null)
             {
                 onPresent?.Invoke(existing);
@@ -262,7 +330,7 @@ public partial class MainView
                 await output.FlushAsync(token).ConfigureAwait(false);
             }
             completed = true;
-            onPresent?.Invoke(name);
+            onPresent?.Invoke(file.Name);
             return BulkDownloadOutcome.Saved;
         }
         finally

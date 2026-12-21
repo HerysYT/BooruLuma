@@ -50,7 +50,11 @@ public class VideoPreviewTests
             session.Muted.ShouldBeTrue();
             status.IsVisible.ShouldBeTrue();
             progress.IsIndeterminate.ShouldBeTrue();
-            play.IsEnabled.ShouldBeFalse();
+            play.IsEnabled.ShouldBeTrue();
+            play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            session.Paused.ShouldBeTrue();
+            play.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            session.Paused.ShouldBeFalse();
             if (mobile)
             {
                 var controls = view.FindControl<Grid>("PreviewVideoControls").ShouldNotBeNull();
@@ -75,6 +79,9 @@ public class VideoPreviewTests
                 volume.Bounds.Width.ShouldBeGreaterThan(80);
             }
 
+            // A slow UI consumes the latest state rather than replaying an obsolete callback backlog.
+            for (var index = 0; index < 100; index++)
+                session.Report(new VideoPlaybackState(VideoPlaybackPhase.Loading, BufferProgress: index / 100d));
             session.Report(new VideoPlaybackState(VideoPlaybackPhase.Loading, BufferProgress: .45));
             Dispatcher.UIThread.RunJobs();
             progress.IsIndeterminate.ShouldBeFalse();

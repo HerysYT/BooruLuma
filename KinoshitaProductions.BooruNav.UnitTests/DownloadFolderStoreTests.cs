@@ -69,6 +69,32 @@ public sealed class DownloadFolderStoreTests : IDisposable
         (await File.ReadAllTextAsync(StorePath, TestContext.Current.CancellationToken)).ShouldBe(AndroidBookmark);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Content_grant_can_be_checked_without_listing_children(bool granted)
+    {
+        Directory.CreateDirectory(_directory);
+        await File.WriteAllTextAsync(StorePath, AndroidBookmark, TestContext.Current.CancellationToken);
+        var restored = Substitute.For<IStorageBookmarkFolder>();
+        var address = new Uri(AndroidBookmark);
+        restored.Path.Returns(address);
+        var provider = Substitute.For<IStorageProvider>();
+        provider.OpenFolderBookmarkAsync(AndroidBookmark).Returns(restored);
+        var store = new DownloadFolderStore(StorePath, candidate => granted && candidate == address);
+
+        using var result = await store.RestoreAsync(provider);
+
+        if (granted)
+            result.ShouldBeSameAs(restored);
+        else
+        {
+            result.ShouldBeNull();
+            restored.Received(1).Dispose();
+        }
+        restored.DidNotReceive().GetItemsAsync();
+    }
+
     public void Dispose()
     {
         if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);

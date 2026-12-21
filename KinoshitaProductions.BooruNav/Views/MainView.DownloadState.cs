@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
@@ -21,8 +22,13 @@ public partial class MainView
     private string? _downloadStateFolder;
     private string? _downloadStateLocalPath;
     private CancellationTokenSource? _folderRead;
+    private Task<DownloadFolderFiles?>? _folderReadTask;
+    private DownloadFolderFiles? _lastFolderFiles;
     private DateTime _lastFolderRead;
     private readonly HashSet<string> _filesAddedDuringRead = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _downloadMarksSync = new();
+    private readonly Dictionary<(string Folder, string Name), NozomiPost?> _pendingDownloadMarks = new();
+    private bool _downloadMarksScheduled;
 
     private void ObserveDownloadFolderRefresh(MainViewModel? model)
     {
@@ -33,6 +39,8 @@ public partial class MainView
 
         _folderRead?.Cancel();
         _folderRead = null;
+        _folderReadTask = null;
+        _lastFolderFiles = null;
         _downloadStateFolder = null;
         _downloadStateLocalPath = null;
         _downloadStateModel = model;
@@ -57,6 +65,8 @@ public partial class MainView
 
         _folderRead?.Cancel();
         _folderRead = null;
+        _folderReadTask = null;
+        _lastFolderFiles = null;
         _downloadStateFolder = identifier;
         _downloadStateLocalPath = UsesDocumentDownloadFolder ? null : folder.TryGetLocalPath();
         model.ReplaceDownloadedFiles(new DownloadFolderFiles());
@@ -70,14 +80,23 @@ public partial class MainView
             Gallery is not { } model)
             return;
 
-        _ = ReadDownloadedFilesAsync(model, identifier, _downloadStateLocalPath);
+        _folderReadTask = ReadDownloadedFilesAsync(model, identifier, _downloadStateLocalPath);
     }
 
-    private async Task ReadDownloadedFilesAsync(MainViewModel model, string identifier, string? localPath)
+    private async Task<DownloadFolderFiles?> GetCurrentFolderSnapshotAsync(string folderId, CancellationToken token)
+    {
+        if (folderId != _downloadStateFolder) return null;
+        if (_folderRead is not null && _folderReadTask is { } pending)
+            return await pending.WaitAsync(token);
+        return DateTime.UtcNow - _lastFolderRead < TimeSpan.FromSeconds(3) ? _lastFolderFiles : null;
+    }
+
+    private async Task<DownloadFolderFiles?> ReadDownloadedFilesAsync(MainViewModel model, string identifier, string? localPath)
     {
         using var cancellation = new CancellationTokenSource();
         _folderRead = cancellation;
         _lastFolderRead = DateTime.UtcNow;
+        _lastFolderFiles = null;
         _filesAddedDuringRead.Clear();
         try
         {
@@ -88,20 +107,23 @@ public partial class MainView
             {
                 var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
                 var store = App.Services?.GetService<DownloadFolderStore>();
-                if (storage is null || store is null) return;
+                if (storage is null || store is null) return null;
                 var folder = await store.RestoreAsync(storage);
                 try
                 {
-                    if (folder is null || folder.Path.AbsoluteUri != identifier) return;
+                    if (folder is null || folder.Path.AbsoluteUri != identifier) return null;
                     files = await DownloadFolderFiles.ReadAsync(folder, null, cancellation.Token);
                 }
                 finally { DownloadFileNames.Release(folder); }
             }
 
-            if (_folderRead != cancellation || !ReferenceEquals(Gallery, model)) return;
+            if (_folderRead != cancellation || !ReferenceEquals(Gallery, model)) return null;
             foreach (var name in _filesAddedDuringRead)
                 files.Add(name);
+            _lastFolderFiles = files;
+            _lastFolderRead = DateTime.UtcNow;
             model.ReplaceDownloadedFiles(files);
+            return files;
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (DirectoryNotFoundException)
@@ -117,19 +139,43 @@ public partial class MainView
         {
             if (_folderRead == cancellation) _folderRead = null;
         }
+        return null;
     }
 
     private void MarkDownloadPresent(string folderId, string fileName, NozomiPost? post = null)
     {
-        if (!Dispatcher.UIThread.CheckAccess())
+        lock (_downloadMarksSync)
         {
-            Dispatcher.UIThread.Post(() => MarkDownloadPresent(folderId, fileName, post));
-            return;
+            _pendingDownloadMarks[(folderId, fileName)] = post;
+            if (_downloadMarksScheduled) return;
+            _downloadMarksScheduled = true;
         }
+        _ = FlushDownloadMarksAsync();
+    }
 
-        if (_downloadStateFolder != folderId || Gallery is not { } model) return;
-        if (_folderRead is not null)
-            _filesAddedDuringRead.Add(fileName);
-        model.AddDownloadedFile(fileName, post);
+    private async Task FlushDownloadMarksAsync()
+    {
+        // A batch of tiny files should trigger one gallery refresh, not one per document.
+        await Task.Delay(100).ConfigureAwait(false);
+        await Dispatcher.UIThread.InvokeAsync(() =>
+        {
+            KeyValuePair<(string Folder, string Name), NozomiPost?>[] pending;
+            lock (_downloadMarksSync)
+            {
+                pending = _pendingDownloadMarks.ToArray();
+                _pendingDownloadMarks.Clear();
+                _downloadMarksScheduled = false;
+            }
+            if (_downloadStateFolder is not { } folder || Gallery is not { } model) return;
+            var completed = pending.Where(pair => pair.Key.Folder == folder)
+                .Select(pair => (FileName: pair.Key.Name, Post: pair.Value)).ToArray();
+            if (completed.Length == 0) return;
+            foreach (var (name, _) in completed)
+            {
+                if (_folderRead is not null) _filesAddedDuringRead.Add(name);
+                _lastFolderFiles?.Add(name);
+            }
+            model.AddDownloadedFiles(completed);
+        }, DispatcherPriority.Background);
     }
 }

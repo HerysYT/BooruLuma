@@ -4,7 +4,7 @@ using System.Linq;
 
 namespace KinoshitaProductions.BooruNav.Boorus;
 
-public enum BooruEngine { Nozomi, Dapi, Danbooru, Hitomi, Nhentai, E621, Moebooru }
+public enum BooruEngine { Nozomi, Dapi, Danbooru, Hitomi, Nhentai, E621, Moebooru, Pixiv = 8 }
 
 public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, string? UserId = null, string? ApiKey = null)
 {
@@ -17,6 +17,7 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
     public static BooruSite Gelbooru { get; } = new("Gelbooru", new Uri("https://gelbooru.com/"), BooruEngine.Dapi);
     public static BooruSite Nozomi { get; } = new("Nozomi.la", new Uri("https://nozomi.la/"), BooruEngine.Nozomi);
     public static BooruSite Hitomi { get; } = new("Hitomi.la", new Uri("https://hitomi.la/"), BooruEngine.Hitomi);
+    public static BooruSite Pixiv { get; } = new("Pixiv", new Uri("https://www.pixiv.net/"), BooruEngine.Pixiv);
     public static BooruSite Nhentai { get; } = new("nhentai.net", new Uri("https://nhentai.net/"), BooruEngine.Nhentai);
     public static BooruSite Danbooru { get; } = new("Danbooru", new Uri("https://danbooru.donmai.us/"), BooruEngine.Danbooru);
     public static BooruSite E621 { get; } = new("e621.net", new Uri("https://e621.net/"), BooruEngine.E621)
@@ -30,7 +31,7 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
         { VisibleRatings = ContentRatingFilter.Safe };
     public static BooruSite KonachanSafe { get; } = new("Konachan.net", new Uri("https://konachan.net/"), BooruEngine.Moebooru);
     public static IReadOnlyList<BooruSite> Optional { get; } = Array.AsReadOnly(new[]
-        { Danbooru, E926, KonachanSafe, E621, Rule34, Yandere, Konachan, Nozomi, Hitomi, Nhentai });
+        { Danbooru, E926, KonachanSafe, Pixiv, E621, Rule34, Yandere, Konachan, Nozomi, Hitomi, Nhentai });
     public static IReadOnlyList<BooruSite> Defaults { get; } = Array.AsReadOnly(new[] { Safebooru, Gelbooru });
 
     public static bool IsDefault(string id) => Defaults.Any(site => site.Id == id);
@@ -49,6 +50,7 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
             "danbooru.donmai.us" => Danbooru,
             "nozomi.la" => Nozomi,
             "hitomi.la" or "www.hitomi.la" => Hitomi,
+            "pixiv.net" or "www.pixiv.net" => Pixiv,
             "nhentai.net" or "www.nhentai.net" => Nhentai,
             "e621.net" or "www.e621.net" => E621,
             "e926.net" or "www.e926.net" => E926,
@@ -79,6 +81,8 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
                 uri = Hitomi.BaseUri;
             else if (candidate.Host is "nhentai.net" or "www.nhentai.net")
                 uri = Nhentai.BaseUri;
+            else if (candidate.Host is "pixiv.net" or "www.pixiv.net")
+                uri = Pixiv.BaseUri;
         }
         return true;
     }

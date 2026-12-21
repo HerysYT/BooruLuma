@@ -72,7 +72,7 @@ public partial class MainViewModel
         if (!post.NeedsAlbumDetails)
             return post;
         var site = Sites.FirstOrDefault(site => site.Id == post.SiteId);
-        if (_remote is null || site is not { Engine: BooruEngine.Nhentai })
+        if (_remote is null || site is not { Engine: BooruEngine.Nhentai or BooruEngine.Pixiv })
             throw new InvalidDataException("A fonte do álbum precisa estar cadastrada.");
         var album = await _remote.GetPostAsync(site, post.Id, token);
         return album is { NeedsAlbumDetails: false } ? album :

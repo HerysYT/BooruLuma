@@ -191,9 +191,6 @@ public sealed class TagBlockTests : IDisposable
         await model.SaveBlockedTagsAsync("bara", model.ActiveSite.Id, "");
         model.Query = "round_glasses -bara";
         await model.SearchAsync();
-        model.Rows.ShouldBeEmpty();
-        model.HasMore.ShouldBeTrue();
-        await model.LoadNextAsync();
         model.Rows.SelectMany(row => row.Tiles).Select(tile => tile.Post.Id).ShouldBe(new uint[] { 100 });
         model.HasMore.ShouldBeFalse();
         fixture.Queries.ShouldAllBe(query => query.Contains("tags=round_glasses -bara&"));
@@ -204,7 +201,7 @@ public sealed class TagBlockTests : IDisposable
     }
 
     [Fact]
-    public async Task Fully_blocked_pages_pause_at_the_existing_scan_bound_without_marking_end()
+    public async Task Repeated_source_pages_pause_without_marking_end()
     {
         using var nozomi = new NozomiClient();
         using var http = new HttpClient(new Pages(alwaysFull: true));
@@ -216,6 +213,49 @@ public sealed class TagBlockTests : IDisposable
         model.Rows.ShouldBeEmpty();
         model.PageScanPaused.ShouldBeTrue();
         model.HasMore.ShouldBeTrue();
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Search_crosses_filtered_pages_and_keeps_loading_after_one_match(bool blockAll)
+    {
+        using var nozomi = new NozomiClient();
+        using var source = new SparsePages(blockAll);
+        using var http = new HttpClient(source);
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http));
+        await model.SaveBlockedTagsAsync("bara", model.ActiveSite.Id, "");
+
+        await model.SearchAsync();
+
+        model.HasMore.ShouldBeTrue();
+        model.PageScanPaused.ShouldBe(blockAll);
+        source.Requests.ShouldBe(blockAll ? 32 : 7);
+        model.Rows.Sum(row => row.Tiles.Count).ShouldBe(blockAll ? 0 : 31);
+        model.IsLoading.ShouldBeFalse();
+    }
+
+    private sealed class SparsePages(bool blockAll) : HttpMessageHandler
+    {
+        public int Requests { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            var page = int.Parse(Regex.Match(request.RequestUri!.Query, @"pid=(\d+)").Groups[1].Value);
+            var data = Enumerable.Range(0, 30).Select(index => new
+            {
+                id = page * 30 + index + 1,
+                file_url = "https://cdn.fixture.invalid/image.png",
+                preview_url = "https://cdn.fixture.invalid/thumb.png",
+                tags = !blockAll && (page > 5 || page == 5 && index == 0) ? "flower" : "bara",
+                width = 10, height = 10
+            });
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(data))
+            });
+        }
     }
 
     [Fact]

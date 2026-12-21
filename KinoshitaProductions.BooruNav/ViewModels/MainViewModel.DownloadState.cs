@@ -42,18 +42,29 @@ public partial class MainViewModel
     }
 
     internal void AddDownloadedFile(string fileName, NozomiPost? post)
+        => AddDownloadedFiles([(fileName, post)]);
+
+    internal void AddDownloadedFiles(IReadOnlyList<(string FileName, NozomiPost? Post)> completed)
     {
-        _downloadedFiles.Add(fileName);
-        if (post is null)
+        var changed = new HashSet<(string Site, uint Id)>();
+        var refreshAll = false;
+        foreach (var (fileName, post) in completed)
         {
-            ReplaceDownloadedFiles(_downloadedFiles);
-            return;
+            _downloadedFiles.Add(fileName);
+            if (post is null)
+                refreshAll = true;
+            else
+            {
+                changed.Add((post.SiteId, post.Id));
+                RememberDownloadableAlbum(post, refreshTiles: false);
+            }
         }
 
-        RememberDownloadableAlbum(post);
-        RefreshPostDownloadTiles(post);
+        foreach (var tile in _tiles.Concat(_favoriteTiles))
+            if (refreshAll || changed.Contains((tile.Post.SiteId, tile.Post.Id)))
+                UpdateTileDownloadState(tile);
         PruneBulkSelection();
-        if (SelectedPost is { } selected && selected.SiteId == post.SiteId && selected.Id == post.Id)
+        if (refreshAll || SelectedPost is { } selected && changed.Contains((selected.SiteId, selected.Id)))
             NotifySelectedDownloadState();
     }
 
@@ -64,7 +75,7 @@ public partial class MainViewModel
                 UpdateTileDownloadState(tile);
     }
 
-    private void RememberDownloadableAlbum(NozomiPost post)
+    private void RememberDownloadableAlbum(NozomiPost post, bool refreshTiles = true)
     {
         if (post.NeedsAlbumDetails || post.MediaItems.Count <= 1) return;
         var key = (post.SiteId, post.Id);
@@ -72,6 +83,7 @@ public partial class MainViewModel
         if (_downloadAlbums.Count >= 256)
             _downloadAlbums.Remove(_downloadAlbums.Keys.First());
         _downloadAlbums.Add(key, post);
+        if (!refreshTiles) return;
         RefreshPostDownloadTiles(post);
         PruneBulkSelection();
     }

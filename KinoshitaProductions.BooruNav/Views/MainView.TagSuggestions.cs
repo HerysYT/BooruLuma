@@ -90,6 +90,7 @@ public partial class MainView
             return;
         }
 
+        suggestions = suggestions.OrderByDescending(item => item.Count ?? -1).ToArray();
         if (!TagSuggestions.Items.Cast<TagSuggestion>().SequenceEqual(suggestions))
         {
             var selected = TagSuggestions.SelectedItem as TagSuggestion;

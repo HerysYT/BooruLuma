@@ -49,6 +49,7 @@ public partial class MainView : UserControl
         };
         DataContextChanged += (_, _) =>
         {
+            CloseCopies();
             ClosePostTagPanel();
             Gallery?.ClearBulkSelection();
             CancelThumbnailPrefetch();
@@ -88,6 +89,15 @@ public partial class MainView : UserControl
         if (e.Key is Key.Escape or Key.BrowserBack && TryCloseGalleryPopup())
         {
             e.Handled = true;
+            return;
+        }
+        if (CopiesOverlay.IsVisible)
+        {
+            if (e.Key is Key.Escape or Key.BrowserBack)
+            {
+                CloseCopies();
+                e.Handled = true;
+            }
             return;
         }
         if (DownloadHistoryOverlay.IsVisible || SearchLibraryOverlay.IsVisible)
@@ -295,6 +305,9 @@ public partial class MainView : UserControl
 
     private void OnPaginationStateChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (CopiesOverlay.IsVisible && e.PropertyName is nameof(MainViewModel.ActiveSite) or
+            nameof(MainViewModel.GroupDuplicates) or nameof(MainViewModel.IsFavoritesView) or nameof(MainViewModel.SelectedPost))
+            CloseCopies();
         if (e.PropertyName is nameof(MainViewModel.CanLoadPrevious) or nameof(MainViewModel.ShowPreviousPageAction))
             UpdatePreviousPageAction();
         if (e.PropertyName == nameof(MainViewModel.GalleryResumeVersion) && sender is MainViewModel restoring)
@@ -303,7 +316,8 @@ public partial class MainView : UserControl
             sender is MainViewModel model)
             RefreshPostTagModes(model);
         if (_paginationModel is { IsLoading: false } &&
-            e.PropertyName is nameof(MainViewModel.IsLoading) or nameof(MainViewModel.IsFavoritesView) or nameof(MainViewModel.AspectFilter) or nameof(MainViewModel.IsRestoringGallery))
+            e.PropertyName is nameof(MainViewModel.IsLoading) or nameof(MainViewModel.IsFavoritesView) or
+                nameof(MainViewModel.AspectFilter) or nameof(MainViewModel.GroupDuplicates) or nameof(MainViewModel.IsRestoringGallery))
             QueuePageCheck();
     }
 
@@ -462,7 +476,10 @@ public partial class MainView : UserControl
                 return;
             }
             if (Gallery?.IsBulkSelecting == true)
+            {
                 Gallery.ToggleBulkPost(tile);
+                e.Handled = true;
+            }
             else
             {
                 RefreshDownloadedFiles();
@@ -479,7 +496,6 @@ public partial class MainView : UserControl
             return;
 
         _heldTileButton = button;
-        RefreshDownloadedFiles();
         if (!model.IsBulkSelecting)
             model.ToggleBulkSelection();
         if (!tile.IsDownloaded && !tile.IsBulkSelected)
@@ -491,10 +507,9 @@ public partial class MainView : UserControl
     {
         if (Gallery is not { } model)
             return;
-        if (!model.IsBulkSelecting)
-            RefreshDownloadedFiles();
         model.ToggleBulkSelection();
-        (model.IsBulkSelecting ? ClearBulkSelectionButton : BulkSelectButton).Focus();
+        (model.IsBulkSelecting ? ClearBulkSelectionButton :
+            Classes.Contains("phone") ? MobileGalleryOptionsButton : BulkSelectButton).Focus();
     }
 
     private void OnSelectAllBulkPosts(object? sender, RoutedEventArgs e)
@@ -548,6 +563,12 @@ public partial class MainView : UserControl
             return;
         if (TryCloseGalleryPopup())
         {
+            e.Handled = true;
+            return;
+        }
+        if (CopiesOverlay.IsVisible)
+        {
+            CloseCopies();
             e.Handled = true;
             return;
         }
@@ -684,6 +705,7 @@ public partial class MainView : UserControl
             _touchTopLevel.BackRequested -= OnPreviewBackRequested;
         _touchTopLevel = null;
         _previewSwipe = default;
+        CloseCopies();
         ClosePostTagPanel();
         ObservePreview(null);
         _previewReturnFocus = null;

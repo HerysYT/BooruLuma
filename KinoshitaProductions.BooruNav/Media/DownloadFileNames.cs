@@ -48,9 +48,13 @@ public static class DownloadFileNames
 
     private const string HitomiAlbumPrefix = "hitomi.la-";
 
-    /// <summary>Folder for a gallery album (Hitomi.la), or null when the files go straight into the download folder.</summary>
+    private const string PixivAlbumPrefix = "pixiv.net-";
+
+    /// <summary>Album subfolder, or null for files saved directly in the download folder.</summary>
     public static string? AlbumFolder(NozomiPost post)
     {
+        if (post.SiteId == BooruSite.Pixiv.Id && post.MediaItems.Count > 1)
+            return PixivAlbumPrefix + post.Id.ToString(CultureInfo.InvariantCulture);
         if (post.SiteId != BooruSite.Hitomi.Id) return null;
         var name = HitomiAlbumPrefix + post.Id.ToString(CultureInfo.InvariantCulture);
         var title = string.Concat((post.Title ?? "").Select(character =>
@@ -63,7 +67,9 @@ public static class DownloadFileNames
         return title.Length == 0 ? name : name + " " + title;
     }
 
-    internal static bool IsAlbumFolder(string name) => name.StartsWith(HitomiAlbumPrefix, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsAlbumFolder(string name) =>
+        name.StartsWith(HitomiAlbumPrefix, StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith(PixivAlbumPrefix, StringComparison.OrdinalIgnoreCase);
 
     internal static IEnumerable<string> Candidates(NozomiPost post, NozomiMedia media, int? mediaNumber)
     {
@@ -93,6 +99,7 @@ public static class DownloadFileNames
     private static async Task<bool> ExistsAsync(IStorageFolder folder, string? localPath, string name)
     {
         if (localPath is not null) return File.Exists(Path.Combine(localPath, name));
+        if (App.DownloadDocumentExists is { } check && check(folder.Path, name) is { } exists) return exists;
         var file = await folder.GetFileAsync(name).ConfigureAwait(false);
         Release(file);
         return file is not null;
@@ -114,6 +121,7 @@ public static class DownloadFileNames
 
 public sealed class DownloadFolderFiles
 {
+    private readonly object _sync = new();
     private readonly Dictionary<string, string> _names = new(StringComparer.OrdinalIgnoreCase);
 
     public bool Add(string fileName)
@@ -124,19 +132,25 @@ public sealed class DownloadFolderFiles
         var extension = Path.GetExtension(fileName);
         var stem = Path.GetFileNameWithoutExtension(fileName);
         var suffix = stem.LastIndexOf(" (", StringComparison.Ordinal);
-        if (suffix >= 0 && stem.EndsWith(')') && int.TryParse(stem.AsSpan(suffix + 2, stem.Length - suffix - 3),
-            NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number >= 1)
-            return _names.TryAdd(stem[..suffix] + extension, fileName);
-        // A plain filename takes precedence over an older suffixed copy.
-        bool added = !_names.ContainsKey(fileName);
-        _names[fileName] = fileName;
-        return added;
+        lock (_sync)
+        {
+            if (suffix >= 0 && stem.EndsWith(')') && int.TryParse(stem.AsSpan(suffix + 2, stem.Length - suffix - 3),
+                NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number >= 1)
+                return _names.TryAdd(stem[..suffix] + extension, fileName);
+            // A plain filename takes precedence over an older suffixed copy.
+            bool added = !_names.ContainsKey(fileName);
+            _names[fileName] = fileName;
+            return added;
+        }
     }
 
-    internal string? Find(string name) => _names.GetValueOrDefault(name);
+    internal string? Find(string name)
+    {
+        lock (_sync) return _names.GetValueOrDefault(name);
+    }
 
     public bool Contains(NozomiPost post, NozomiMedia media, int? mediaNumber) =>
-        DownloadFileNames.Candidates(post, media, mediaNumber).Any(_names.ContainsKey);
+        DownloadFileNames.Candidates(post, media, mediaNumber).Any(name => Find(name) is not null);
 
     internal static Task<DownloadFolderFiles> ReadLocalAsync(string localPath, CancellationToken token) =>
         Task.Run(() =>
@@ -158,13 +172,17 @@ public sealed class DownloadFolderFiles
             return files;
         }, token);
 
-    public static async Task<DownloadFolderFiles> ReadAsync(IStorageFolder folder, string? localPath,
+    public static Task<DownloadFolderFiles> ReadAsync(IStorageFolder folder, string? localPath,
         CancellationToken token)
     {
-        if (localPath is not null) return await ReadLocalAsync(localPath, token).ConfigureAwait(false);
-        var files = new DownloadFolderFiles();
-        await AddItemsAsync(folder, files, albums: true, token).ConfigureAwait(false);
-        return files;
+        if (localPath is not null) return ReadLocalAsync(localPath, token);
+        // Document providers may perform synchronous Binder queries before their first await.
+        return Task.Run(async () =>
+        {
+            var files = new DownloadFolderFiles();
+            await AddItemsAsync(folder, files, albums: true, token).ConfigureAwait(false);
+            return files;
+        }, token);
     }
 
     private static async Task AddItemsAsync(IStorageFolder folder, DownloadFolderFiles files, bool albums,
@@ -174,6 +192,7 @@ public sealed class DownloadFolderFiles
         {
             try
             {
+                token.ThrowIfCancellationRequested();
                 if (item is IStorageFile) files.Add(item.Name);
                 else if (albums && item is IStorageFolder album && DownloadFileNames.IsAlbumFolder(item.Name))
                     await AddItemsAsync(album, files, albums: false, token).ConfigureAwait(false);

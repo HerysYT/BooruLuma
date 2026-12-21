@@ -29,7 +29,10 @@ public partial class MainViewModel
         _resumeTileIndex = null;
         SetRestoringGallery(saved is not null);
         _postPageOffsets.Clear();
-        _gallerySession = saved ?? new GallerySession(ActiveSite.Id, _activeQuery, AspectFilter: (int)AspectFilter);
+        _gallerySession = saved ?? new GallerySession(ActiveSite.Id, _activeQuery, AspectFilter: (int)AspectFilter)
+        {
+            GroupDuplicates = GroupDuplicates
+        };
         if (saved is null) QueueSessionSave();
     }
 
@@ -53,7 +56,10 @@ public partial class MainViewModel
         ActiveSite = source;
         Query = saved.Query;
         AspectFilter = (GalleryAspectFilter)saved.AspectFilter;
+        // Duplicate grouping was removed from the UI (Herys, 13/12/2026): an old saved "on" must not come back.
+        GroupDuplicates = false;
         OnPropertyChanged(nameof(AspectFilter));
+        NotifyDuplicateFilter();
         // Capture the expected generation before starting I/O: a synchronous handler can release
         // a waiting continuation as soon as the first request starts.
         generation = _galleryGeneration + 1;
@@ -83,19 +89,20 @@ public partial class MainViewModel
             return true;
         }
 
-        var anchor = _visibleSearchTiles.FindIndex(tile => tile.Post.Id == saved.PostId);
+        var anchor = FindSearchTileIndex(saved.PostId);
         if (anchor < 0) anchor = Math.Min(saved.IndexInPage, _visibleSearchTiles.Count - 1);
         var anchorId = _visibleSearchTiles[anchor].Post.Id;
         // Provide room to scroll upward immediately, even when the saved post starts its page.
         // Earlier pages continue loading only as the reader moves toward the top.
         await LoadPreviousCoreAsync(maxPages: 1, preservePosition: false);
         if (generation != _galleryGeneration) return true;
-        anchor = _visibleSearchTiles.FindIndex(tile => tile.Post.Id == anchorId);
+        anchor = Math.Max(0, FindSearchTileIndex(anchorId));
         // One following page gives the viewport room to place a near-bottom anchor at the top.
         if (HasMore && _visibleSearchTiles.Count - anchor < Columns * 4)
         {
             await LoadNextAsync();
             if (generation != _galleryGeneration) return true;
+            anchor = Math.Max(0, FindSearchTileIndex(anchorId));
         }
         _resumeTileIndex = anchor;
         _resumeRowFraction = saved.RowFraction;
@@ -116,7 +123,7 @@ public partial class MainViewModel
     public void PrepareGalleryPositionForView()
     {
         if (IsRestoringGallery || IsFavoritesView || _gallerySession?.PostId is not { } postId) return;
-        var index = _visibleSearchTiles.FindIndex(tile => tile.Post.Id == postId);
+        var index = FindSearchTileIndex(postId);
         if (index < 0) return;
         _resumeTileIndex = index;
         _resumeRowFraction = _gallerySession.RowFraction;
@@ -130,15 +137,20 @@ public partial class MainViewModel
         if (IsRestoringGallery || IsFavoritesView || _gallerySession is null || _visibleSearchTiles.Count == 0 ||
             _gallerySession.SiteId != ActiveSite.Id || !double.IsFinite(rowFraction)) return;
         var index = Math.Clamp(firstVisibleTile, 0, _visibleSearchTiles.Count - 1);
-        var post = _visibleSearchTiles[index].Post;
+        var post = SearchAnchorPost(_visibleSearchTiles[index]);
         if (!_postPageOffsets.TryGetValue(post.Id, out var page)) return;
-        var pageIndex = _visibleSearchTiles.Take(index).Count(tile => _postPageOffsets.GetValueOrDefault(tile.Post.Id, -1) == page);
+        var pageIndex = _visibleSearchTiles.Take(index)
+            .Count(tile => _postPageOffsets.GetValueOrDefault(SearchAnchorPost(tile).Id, -1) == page);
         var next = _gallerySession with { PageOffset = page, PostId = post.Id, IndexInPage = pageIndex,
-            RowFraction = Math.Clamp(rowFraction, 0, 0.999999), AspectFilter = (int)AspectFilter };
+            RowFraction = Math.Clamp(rowFraction, 0, 0.999999), AspectFilter = (int)AspectFilter,
+            GroupDuplicates = GroupDuplicates };
         if (_gallerySession == next) return;
         _gallerySession = next;
         QueueSessionSave();
     }
+
+    private Nozomi.NozomiPost SearchAnchorPost(GalleryTile tile) =>
+        _duplicateGroupsByPost.TryGetValue(tile.Post.Id, out var group) ? group.Copies[0].Post : tile.Post;
 
     private void CancelGalleryRestore()
     {

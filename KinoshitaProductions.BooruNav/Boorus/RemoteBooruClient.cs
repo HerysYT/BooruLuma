@@ -68,6 +68,8 @@ public sealed partial class RemoteBooruClient(HttpClient client)
             return await SearchNhentaiAsync(site, query, page, pageSize, postId, cancellationToken).ConfigureAwait(false);
         if (selection == ContentRatingFilter.None)
             return new NozomiPage([], page + 1, false, 0);
+        if (site.Engine == BooruEngine.Pixiv)
+            return await SearchPixivAsync(site, query, page, pageSize, postId, selection, cancellationToken).ConfigureAwait(false);
         if (site.Engine == BooruEngine.E621)
             return await SearchE621Async(site, query, page, pageSize, postId, selection, cancellationToken).ConfigureAwait(false);
         if (site.Engine == BooruEngine.Moebooru)
@@ -259,6 +261,11 @@ public sealed partial class RemoteBooruClient(HttpClient client)
                         row.TryAdd(field + "_" + part, value);
                 }
             }
+            // e621 nests the parent/child link.
+            if (post.TryGetProperty("relationships", out var relationships) && relationships.ValueKind == JsonValueKind.Object)
+                foreach (string part in new[] { "parent_id", "has_children" })
+                    if (JsonString(relationships, part) is { } value)
+                        row.TryAdd("relationships_" + part, value);
             AddVideoPreviewFields(post, row);
             if (post.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Array)
                 row["tags"] = string.Join(" ", tags.EnumerateArray().Where(tag => tag.ValueKind == JsonValueKind.String).Select(tag => tag.GetString()));
@@ -337,20 +344,40 @@ public sealed partial class RemoteBooruClient(HttpClient client)
                 categories[tag] = category;
         }
         tags = tags.Concat(categories.Keys).Distinct(StringComparer.Ordinal).ToArray();
+        var hash = hasOriginal ? ParseFileHash(Value("md5", "hash")) : null;
+        bool reportedHash = site.BaseUri.IdnHost is "rule34.xxx" or "www.rule34.xxx" or "api.rule34.xxx";
         var media = new NozomiMedia(thumbnail, preview, file, video, width, height, extension)
         {
             HasOriginal = hasOriginal,
+            FileHash = reportedHash ? null : hash,
+            ReportedFileHash = reportedHash ? hash : null,
+            FileSize = hasOriginal && long.TryParse(Value("file_size"), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var size) && size > 0 ? size : null,
+            DurationSeconds = video && double.TryParse(Value("duration"), NumberStyles.Float,
+                CultureInfo.InvariantCulture, out var duration) && double.IsFinite(duration) && duration > 0 ? duration : null,
             VideoPreview = video ? ParseVideoPreview(baseUri, fields) : null
         };
         return new NozomiPost(id, [media], tags)
         {
             SiteId = site.Id,
+            FamilyId = ParseFamily(id, Value("parent_id", "relationships_parent_id"),
+                Value("has_children", "relationships_has_children")),
+            OriginalSource = Value("source"),
             TagCategories = categories,
             Rating = ContentRatings.Parse(site, Value("rating")),
             SourcePage = new Uri(baseUri, site.Engine == BooruEngine.Dapi
                 ? $"index.php?page=post&s=view&id={id}" : $"posts/{id}")
         };
     }
+
+    internal static uint? ParseFamily(uint id, string? parent, string? hasChildren) =>
+        uint.TryParse(parent, NumberStyles.None, CultureInfo.InvariantCulture, out var parentId) && parentId > 0
+            ? parentId
+            : hasChildren is not null && (hasChildren.Equals("true", StringComparison.OrdinalIgnoreCase) || hasChildren == "1")
+                ? id : null;
+
+    private static string? ParseFileHash(string? hash) =>
+        hash is { Length: 32 } && hash.All(char.IsAsciiHexDigit) ? hash.ToLowerInvariant() : null;
 
     private static Uri? MediaUri(Uri baseUri, string? value)
     {

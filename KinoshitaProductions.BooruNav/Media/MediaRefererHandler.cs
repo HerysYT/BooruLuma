@@ -23,6 +23,8 @@ public sealed class MediaRefererHandler(HttpMessageHandler inner, RemoteBooruCli
     {
         if (RemoteBooruClient.IsHitomiMedia(uri))
             return BooruSite.Hitomi.BaseUri;
+        if (uri.Host.EndsWith(".pximg.net", StringComparison.OrdinalIgnoreCase))
+            return BooruSite.Pixiv.BaseUri;
         if (uri.Host == "rule34.xxx" || uri.Host.EndsWith(".rule34.xxx", StringComparison.OrdinalIgnoreCase))
             return BooruSite.Rule34.BaseUri;
         if (uri.Host.EndsWith(".nhentai.net", StringComparison.OrdinalIgnoreCase))

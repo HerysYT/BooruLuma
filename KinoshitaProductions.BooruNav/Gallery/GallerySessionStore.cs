@@ -13,6 +13,8 @@ public sealed record GallerySession(string SiteId, string Query, int PageOffset 
     uint? PostId = null, int IndexInPage = 0, double RowFraction = 0, int AspectFilter = 7)
 {
     public int Version { get; init; } = 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GroupDuplicates { get; init; }
 
     [JsonIgnore]
     public bool IsValid => Version == 1 && SiteId is { Length: > 0 and <= 512 } &&

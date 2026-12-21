@@ -7,9 +7,12 @@ using Avalonia.Platform.Storage;
 namespace KinoshitaProductions.BooruNav.Media;
 
 /// <summary>Persists the grant returned by the system folder picker, including Android content URIs.</summary>
-public sealed class DownloadFolderStore(string path)
+public sealed class DownloadFolderStore(string path, Func<Uri, bool>? hasDocumentGrant = null)
 {
-    public async Task<IStorageFolder?> RestoreAsync(IStorageProvider provider)
+    public Task<IStorageFolder?> RestoreAsync(IStorageProvider provider) =>
+        Task.Run(() => RestoreCoreAsync(provider));
+
+    private async Task<IStorageFolder?> RestoreCoreAsync(IStorageProvider provider)
     {
         IStorageFolder? folder = null;
         try
@@ -18,12 +21,19 @@ public sealed class DownloadFolderStore(string path)
             var bookmark = await File.ReadAllTextAsync(path).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(bookmark)) return null;
             folder = await provider.OpenFolderBookmarkAsync(bookmark).ConfigureAwait(false);
-            if (folder?.Path?.Scheme == "content")
+            if (folder?.Path is { Scheme: "content" } address)
             {
-                // Android's metadata call can swallow a revoked grant. A child query surfaces it.
-                await using var children = folder.GetItemsAsync().GetAsyncEnumerator();
-                if (await children.MoveNextAsync().ConfigureAwait(false))
-                    children.Current.Dispose();
+                if (hasDocumentGrant is not null)
+                {
+                    if (!hasDocumentGrant(address))
+                        throw new UnauthorizedAccessException("The selected folder's access grant was revoked.");
+                }
+                else
+                {
+                    await using var children = folder.GetItemsAsync().GetAsyncEnumerator();
+                    if (await children.MoveNextAsync().ConfigureAwait(false))
+                        children.Current.Dispose();
+                }
             }
             else if (folder is not null)
                 await folder.GetBasicPropertiesAsync().ConfigureAwait(false);

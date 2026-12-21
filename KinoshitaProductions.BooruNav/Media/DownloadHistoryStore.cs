@@ -4,60 +4,115 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
 
 namespace KinoshitaProductions.BooruNav.Media;
 
-public enum DownloadHistoryOutcome { Succeeded, Failed, Canceled }
+public enum DownloadHistoryOutcome { Succeeded, Failed, Canceled, Skipped }
 
 public sealed record DownloadHistoryEntry(DateTimeOffset CompletedAt, string Source, string? FileName,
-    bool IsBulk, DownloadHistoryOutcome Outcome, int Saved, int Skipped, int Failed);
+    bool IsBulk, DownloadHistoryOutcome Outcome, int Saved, int Skipped, int Failed)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string[]? RecentFiles { get; init; }
+}
 
 /// <summary>Stores a bounded transfer history without source URLs or authentication data.</summary>
 public sealed class DownloadHistoryStore(string path)
 {
     public const int MaximumEntries = 100;
+    public const int MaximumRecentFiles = 20;
+    public string? LastRecoveryBackupPath { get; private set; }
+    public event EventHandler? Changed;
 
     public async Task<IReadOnlyList<DownloadHistoryEntry>> ReadAsync()
     {
         using var lease = await LockAsync().ConfigureAwait(false);
-        return await ReadDocumentAsync().ConfigureAwait(false);
+        return (await ReadDocumentAsync(recover: false).ConfigureAwait(false)).Entries;
     }
 
     public async Task AppendAsync(DownloadHistoryEntry entry)
     {
-        using var lease = await LockAsync().ConfigureAwait(false);
-        var entries = await ReadDocumentAsync().ConfigureAwait(false);
-        await WriteAsync(entries.Prepend(entry with
+        ArgumentNullException.ThrowIfNull(entry);
+        if (entry.Source is null || !Enum.IsDefined(entry.Outcome) || entry.Saved < 0 || entry.Skipped < 0 || entry.Failed < 0)
+            throw new ArgumentException("Invalid download history entry.", nameof(entry));
+        var normalized = entry with
         {
             Source = Limit(entry.Source, 128),
-            FileName = entry.FileName is null ? null : Limit(Path.GetFileName(entry.FileName), 260)
-        }).Take(MaximumEntries).ToArray()).ConfigureAwait(false);
+            FileName = entry.FileName is null ? null : FileName(entry.FileName),
+            RecentFiles = entry.RecentFiles?.OfType<string>().Select(FileName)
+                .Where(file => !string.IsNullOrWhiteSpace(file)).Take(MaximumRecentFiles).ToArray()
+        };
+        using (var lease = await LockAsync().ConfigureAwait(false))
+        {
+            var read = await ReadDocumentAsync(recover: true).ConfigureAwait(false);
+            if (read.RequiresRecovery)
+            {
+                var backup = path + ".recovered-" + Guid.NewGuid().ToString("N") + ".json";
+                File.Copy(path, backup, overwrite: false);
+                LastRecoveryBackupPath = backup;
+                Trace.TraceWarning("Download history recovered. The original document was preserved in a recovery backup.");
+            }
+            await WriteAsync(read.Entries.Prepend(normalized).Take(MaximumEntries).ToArray()).ConfigureAwait(false);
+        }
+        NotifyChanged();
     }
 
     public async Task ClearAsync()
     {
-        using var lease = await LockAsync().ConfigureAwait(false);
-        await WriteAsync([]).ConfigureAwait(false);
+        using (var lease = await LockAsync().ConfigureAwait(false))
+            await WriteAsync([]).ConfigureAwait(false);
+        NotifyChanged();
     }
 
-    private async Task<DownloadHistoryEntry[]> ReadDocumentAsync()
+    private async Task<HistoryRead> ReadDocumentAsync(bool recover)
     {
         FileStream stream;
         try { stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.Asynchronous); }
-        catch (FileNotFoundException) { return []; }
+        catch (FileNotFoundException) { return new([], false); }
         await using (stream)
         {
-            if (stream.Length > 1024 * 1024) throw new InvalidDataException("Download history is too large.");
-            var document = await JsonSerializer.DeserializeAsync<Document>(stream).ConfigureAwait(false);
-            if (document is not { Version: 1, Entries: not null } || document.Entries.Length > MaximumEntries ||
-                document.Entries.Any(entry => entry is null || entry.Source is null || entry.Source.Length > 128 ||
-                    entry.FileName?.Length > 260 || !Enum.IsDefined(entry.Outcome) ||
-                    entry.Saved < 0 || entry.Skipped < 0 || entry.Failed < 0))
-                throw new InvalidDataException("Unsupported download history.");
-            return document.Entries;
+            try
+            {
+                // 100 entries with 20 filenames may exceed 3 MiB after JSON Unicode escaping.
+                if (stream.Length > 4 * 1024 * 1024) throw new InvalidDataException("Download history is too large.");
+                using var document = await JsonDocument.ParseAsync(stream).ConfigureAwait(false);
+                if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                    !document.RootElement.TryGetProperty("Version", out var version) ||
+                    version.ValueKind != JsonValueKind.Number || !version.TryGetInt32(out var number) || number != 1 ||
+                    !document.RootElement.TryGetProperty("Entries", out var items) || items.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("Unsupported download history.");
+
+                var entries = new List<DownloadHistoryEntry>();
+                var invalid = items.GetArrayLength() > MaximumEntries;
+                foreach (var item in items.EnumerateArray())
+                {
+                    DownloadHistoryEntry? entry;
+                    try { entry = item.Deserialize(DownloadHistoryJsonContext.Default.DownloadHistoryEntry); }
+                    catch (JsonException) when (recover) { invalid = true; continue; }
+                    if (!IsValid(entry))
+                    {
+                        invalid = true;
+                        continue;
+                    }
+                    if (entries.Count < MaximumEntries) entries.Add(entry!);
+                }
+                if (invalid && !recover) throw new InvalidDataException("Invalid download history entries.");
+                return new(entries.ToArray(), invalid);
+            }
+            catch (Exception error) when (recover && error is JsonException or InvalidDataException)
+            {
+                return new([], true);
+            }
         }
     }
+
+    private static bool IsValid(DownloadHistoryEntry? entry) => entry is not null &&
+        entry.Source is { Length: <= 128 } && entry.FileName?.Length is not > 260 && Enum.IsDefined(entry.Outcome) &&
+        entry.Saved >= 0 && entry.Skipped >= 0 && entry.Failed >= 0 &&
+        (entry.RecentFiles is null || entry.RecentFiles.Length <= MaximumRecentFiles &&
+            entry.RecentFiles.All(file => file is { Length: > 0 and <= 260 } && file == FileName(file)));
 
     private async Task WriteAsync(DownloadHistoryEntry[] entries)
     {
@@ -67,7 +122,8 @@ public sealed class DownloadHistoryStore(string path)
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
                 FileShare.None, 4096, FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
-                await JsonSerializer.SerializeAsync(stream, new Document(1, entries)).ConfigureAwait(false);
+                await JsonSerializer.SerializeAsync(stream, new DownloadHistoryDocument(1, entries),
+                    DownloadHistoryJsonContext.Default.DownloadHistoryDocument).ConfigureAwait(false);
                 await stream.FlushAsync().ConfigureAwait(false);
                 stream.Flush(flushToDisk: true);
             }
@@ -97,5 +153,21 @@ public sealed class DownloadHistoryStore(string path)
     }
 
     private static string Limit(string value, int maximum) => value.Length <= maximum ? value : value[..maximum];
-    private sealed record Document(int Version, DownloadHistoryEntry[] Entries);
+    private static string FileName(string value) => Limit(value.Replace('\\', '/').Split('/')[^1], 260);
+    private void NotifyChanged()
+    {
+        if (Changed is not { } changed) return;
+        foreach (EventHandler observer in changed.GetInvocationList())
+        {
+            try { observer(this, EventArgs.Empty); }
+            catch (Exception error) { Trace.TraceWarning("Unable to refresh download history: {0}", error.GetType().Name); }
+        }
+    }
+    private sealed record HistoryRead(DownloadHistoryEntry[] Entries, bool RequiresRecovery);
 }
+
+internal sealed record DownloadHistoryDocument(int Version, DownloadHistoryEntry[] Entries);
+
+[JsonSerializable(typeof(DownloadHistoryDocument))]
+[JsonSerializable(typeof(DownloadHistoryEntry))]
+internal partial class DownloadHistoryJsonContext : JsonSerializerContext { }

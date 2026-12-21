@@ -113,6 +113,9 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
             : null;
     }
 
+    // Cache-only access for explicit similarity checks. Callers must treat the bytes as immutable.
+    internal byte[]? TryGetCachedThumbnailBytes(Uri url) => TryGet(url);
+
     public async Task PrefetchThumbnailAsync(Uri uri, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

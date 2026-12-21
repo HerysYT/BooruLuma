@@ -47,7 +47,7 @@ public sealed class BooruTagClient(HttpClient client)
                     .OrderByDescending(item => item.Key.Prefix.Length).Select(item => item.Value).FirstOrDefault();
         }
         if (entry is not null)
-            suggestions = Match(entry.Tags, prefix);
+            suggestions = Match(entry.ForPrefix(prefix), prefix);
         return complete;
     }
 
@@ -73,7 +73,7 @@ public sealed class BooruTagClient(HttpClient client)
         if (!ValidPrefix(prefix))
             return Array.Empty<TagSuggestion>();
         if (!BooruSite.TryParseBaseUri(site.Id, out _))
-            throw new ArgumentException("Configure um endereço HTTPS válido.", nameof(site));
+            throw new ArgumentException("Configure um endereÃ§o HTTPS vÃ¡lido.", nameof(site));
 
         if (TryGetCached(site, prefix, out var cached))
             return cached;
@@ -139,16 +139,19 @@ public sealed class BooruTagClient(HttpClient client)
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 throw new BooruAuthenticationException();
             if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException("Não foi possível consultar as sugestões deste site.", null, response.StatusCode);
+                throw new HttpRequestException("NÃ£o foi possÃ­vel consultar as sugestÃµes deste site.", null, response.StatusCode);
             var payload = await ReadAsync(response.Content, site.Engine == BooruEngine.Nozomi ? 8 * 1024 * 1024 : 512 * 1024,
                 deadline.Token).ConfigureAwait(false);
             deadline.Token.ThrowIfCancellationRequested();
             // Sort/deduplicate once per response, not once per keystroke over Nozomi's entire letter index.
-            candidates = Parse(payload, site.Engine == BooruEngine.Nozomi)
+            candidates = Parse(payload, site.Engine)
                 .GroupBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase)
                 .Select(group => group.OrderByDescending(tag => tag.Count).First())
                 .OrderByDescending(tag => tag.Count).ThenBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase).ToArray();
             deadline.Token.ThrowIfCancellationRequested();
+            // Pixiv returns tag visits, not post counts. Keep the ranking without showing visits as posts.
+            if (site.Engine == BooruEngine.Pixiv)
+                candidates = candidates.Select(tag => tag with { Count = null }).ToArray();
             var entry = new CacheEntry(candidates, DateTimeOffset.UtcNow);
             lock (_sync)
             {
@@ -173,7 +176,7 @@ public sealed class BooruTagClient(HttpClient client)
         }
     }
 
-    private static IReadOnlyList<TagSuggestion> Match(IReadOnlyList<TagSuggestion> tags, string prefix)
+    private static IReadOnlyList<TagSuggestion> Match(IEnumerable<TagSuggestion> tags, string prefix)
     {
         var exact = tags.FirstOrDefault(tag => tag.Name.Equals(prefix, StringComparison.OrdinalIgnoreCase));
         var matches = tags.Where(tag => !ReferenceEquals(tag, exact) &&
@@ -183,6 +186,9 @@ public sealed class BooruTagClient(HttpClient client)
 
     private static HttpRequestMessage CreateRequest(BooruSite site, string prefix, char letter)
     {
+        if (site.Engine == BooruEngine.Pixiv)
+            return Prepare(new Uri(BooruSite.Pixiv.BaseUri, "rpc/cps.php?keyword=" + Uri.EscapeDataString(prefix) + "&lang=en"),
+                BooruSite.Pixiv.BaseUri);
         bool hasUser = !string.IsNullOrWhiteSpace(site.UserId);
         bool hasKey = !string.IsNullOrWhiteSpace(site.ApiKey);
         if (site.Engine != BooruEngine.Nozomi && hasUser != hasKey)
@@ -219,7 +225,7 @@ public sealed class BooruTagClient(HttpClient client)
         }
         else
         {
-            throw new ArgumentException("Mecanismo de sugestões incompatível.", nameof(site));
+            throw new ArgumentException("Mecanismo de sugestÃµes incompatÃ­vel.", nameof(site));
         }
         var query = string.Join("&", parameters.Select(item => Uri.EscapeDataString(item.Key) + "=" + Uri.EscapeDataString(item.Value)));
         var isRule34 = BooruSite.KnownFor(site.BaseUri) == BooruSite.Rule34;
@@ -252,13 +258,13 @@ public sealed class BooruTagClient(HttpClient client)
     private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
     {
         try { return await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token).ConfigureAwait(false); }
-        catch (HttpRequestException) { throw new HttpRequestException("Não foi possível conectar ao serviço de sugestões."); }
+        catch (HttpRequestException) { throw new HttpRequestException("NÃ£o foi possÃ­vel conectar ao serviÃ§o de sugestÃµes."); }
     }
 
     private static async Task<string> ReadAsync(HttpContent content, int limit, CancellationToken token)
     {
         if (content.Headers.ContentLength > limit)
-            throw new InvalidDataException("A resposta de sugestões excedeu o limite.");
+            throw new InvalidDataException("A resposta de sugestÃµes excedeu o limite.");
         await using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
         using var output = new MemoryStream();
         var buffer = new byte[16384];
@@ -266,13 +272,13 @@ public sealed class BooruTagClient(HttpClient client)
         while ((read = await stream.ReadAsync(buffer, token).ConfigureAwait(false)) != 0)
         {
             if (output.Length + read > limit)
-                throw new InvalidDataException("A resposta de sugestões excedeu o limite.");
+                throw new InvalidDataException("A resposta de sugestÃµes excedeu o limite.");
             output.Write(buffer, 0, read);
         }
         return Encoding.UTF8.GetString(output.ToArray()).TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
     }
 
-    private static IReadOnlyList<TagSuggestion> Parse(string text, bool nozomi)
+    private static IReadOnlyList<TagSuggestion> Parse(string text, BooruEngine engine)
     {
         var tags = new List<TagSuggestion>();
         try
@@ -283,14 +289,14 @@ public sealed class BooruTagClient(HttpClient client)
                 using var reader = XmlReader.Create(input, new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null });
                 var document = XDocument.Load(reader);
                 if (document.Root?.Name.LocalName != "tags")
-                    throw new InvalidDataException("O site devolveu um formato de sugestões incompatível.");
+                    throw new InvalidDataException("O site devolveu um formato de sugestÃµes incompatÃ­vel.");
                 foreach (var tag in document.Root.Elements("tag"))
                     Add(tags, (string?)tag.Attribute("name"), (string?)tag.Attribute("count"));
                 return tags;
             }
             using var json = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 16 });
             var root = json.RootElement;
-            if (nozomi && root.ValueKind == JsonValueKind.Object)
+            if (engine == BooruEngine.Nozomi && root.ValueKind == JsonValueKind.Object)
             {
                 foreach (var property in root.EnumerateObject())
                     Add(tags, property.Name, property.Value.ToString());
@@ -298,15 +304,20 @@ public sealed class BooruTagClient(HttpClient client)
             }
             if (root.ValueKind == JsonValueKind.Object)
             {
-                if (!root.TryGetProperty("tag", out root) || root.ValueKind != JsonValueKind.Array)
-                    throw new InvalidDataException("O site devolveu um formato de sugestões incompatível.");
+                if (!root.TryGetProperty(engine == BooruEngine.Pixiv ? "candidates" : "tag", out root) || root.ValueKind != JsonValueKind.Array)
+                    throw new InvalidDataException("O site devolveu um formato de sugestÃµes incompatÃ­vel.");
             }
             if (root.ValueKind != JsonValueKind.Array)
-                throw new InvalidDataException("O site devolveu um formato de sugestões incompatível.");
+                throw new InvalidDataException("O site devolveu um formato de sugestÃµes incompatÃ­vel.");
             foreach (var tag in root.EnumerateArray())
             {
                 if (tag.ValueKind != JsonValueKind.Object)
                     continue;
+                if (engine == BooruEngine.Pixiv)
+                {
+                    Add(tags, Value(tag, "tag_name"), Value(tag, "access_count"));
+                    continue;
+                }
                 string? name = Value(tag, "name") ?? Value(tag, "value");
                 string? count = Value(tag, "post_count") ?? Value(tag, "count");
                 if (count is null && Value(tag, "label") is { } label && label.EndsWith(')') && label.LastIndexOf('(') is var start && start >= 0)
@@ -315,8 +326,8 @@ public sealed class BooruTagClient(HttpClient client)
             }
             return tags;
         }
-        catch (JsonException) { throw new InvalidDataException("O site devolveu sugestões inválidas."); }
-        catch (XmlException) { throw new InvalidDataException("O site devolveu sugestões inválidas."); }
+        catch (JsonException) { throw new InvalidDataException("O site devolveu sugestÃµes invÃ¡lidas."); }
+        catch (XmlException) { throw new InvalidDataException("O site devolveu sugestÃµes invÃ¡lidas."); }
     }
 
     private static string? Value(JsonElement element, string key) => element.TryGetProperty(key, out var value) &&
@@ -330,5 +341,15 @@ public sealed class BooruTagClient(HttpClient client)
         tags.Add(new TagSuggestion(name, total));
     }
 
-    private sealed record CacheEntry(IReadOnlyList<TagSuggestion> Tags, DateTimeOffset Created);
+    private sealed record CacheEntry(IReadOnlyList<TagSuggestion> Tags, DateTimeOffset Created)
+    {
+        // Narrow large letter indexes before matching on the UI thread. Preserve popularity order.
+        private readonly ILookup<string, TagSuggestion>? _byPrefix = Tags.Count > 1000
+            ? Tags.Where(tag => tag.Name.Length >= 3)
+                .ToLookup(tag => tag.Name[..3], StringComparer.OrdinalIgnoreCase)
+            : null;
+
+        public IEnumerable<TagSuggestion> ForPrefix(string prefix) =>
+            _byPrefix is not null && prefix.Length >= 3 ? _byPrefix[prefix[..3]] : Tags;
+    }
 }

@@ -6,8 +6,8 @@
     <Nullable>enable</Nullable>
     <ApplicationId>io.github.herysyt.booruchan</ApplicationId>
     <ApplicationTitle>BooruLuma</ApplicationTitle>
-    <ApplicationVersion>29</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0.28</ApplicationDisplayVersion>
+    <ApplicationVersion>32</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.31</ApplicationDisplayVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
     <TrimMode>partial</TrimMode>

@@ -33,6 +33,23 @@ public sealed class DocumentDownloadTests
     }
 
     [Fact]
+    public async Task Queue_rechecks_the_destination_after_transfer_even_when_its_snapshot_was_empty()
+    {
+        var folder = Substitute.For<IStorageFolder>();
+        using var existing = Substitute.For<IStorageFile>();
+        folder.GetFileAsync(Arg.Any<string>()).Returns(existing);
+        using var response = new ResponseHandler();
+        using var http = new HttpClient(response, disposeHandler: false);
+
+        (await SaveAsync(new MediaDownloader(http), folder, new DownloadFolderFiles()))
+            .ShouldBe(BulkDownloadOutcome.Skipped);
+
+        response.Requests.ShouldBe(1);
+        await folder.Received(1).GetFileAsync(Arg.Any<string>());
+        await folder.DidNotReceiveWithAnyArgs().CreateFileAsync(default!);
+    }
+
+    [Fact]
     public async Task Invalid_network_response_creates_no_document()
     {
         var folder = Substitute.For<IStorageFolder>();
@@ -81,20 +98,24 @@ public sealed class DocumentDownloadTests
         }
     }
 
-    private static Task<BulkDownloadOutcome> SaveAsync(MediaDownloader downloader, IStorageFolder folder)
+    private static Task<BulkDownloadOutcome> SaveAsync(MediaDownloader downloader, IStorageFolder folder,
+        DownloadFolderFiles? files = null)
     {
         var url = new Uri("https://fixture.invalid/video.webm");
         var media = new NozomiMedia(url, url, url, true, 1, 1, "webm") { HasOriginal = true };
         var item = new BulkMediaItem(new NozomiPost(1, [media], []), media, null);
-        var method = typeof(MainView).GetMethod("SaveBulkItemAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var method = typeof(MainView).GetMethod("SaveBulkItemCoreAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
         return (Task<BulkDownloadOutcome>)method.Invoke(null,
-            [downloader, folder, null, item, TestContext.Current.CancellationToken])!;
+            [downloader, folder, null, item, TestContext.Current.CancellationToken, files, null])!;
     }
 
     private sealed class ResponseHandler(bool invalid = false) : HttpMessageHandler
     {
+        public int Requests { get; private set; }
+
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
+            Requests++;
             var content = new ByteArrayContent(Bytes);
             content.Headers.ContentType = new(invalid ? "text/html" : "video/webm");
             return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });

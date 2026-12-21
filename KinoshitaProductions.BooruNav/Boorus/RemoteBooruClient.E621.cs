@@ -133,6 +133,13 @@ public sealed partial class RemoteBooruClient
         Set("file_url", fileUrl);
         Set("width", JsonString(file, "width"));
         Set("height", JsonString(file, "height"));
+        var metadata = modern && files.TryGetProperty("meta", out var fileMeta) ? fileMeta : file;
+        Set("md5", JsonString(metadata, "md5"));
+        Set("file_size", JsonString(metadata, "size"));
+        Set("duration", JsonString(metadata, "duration") ?? JsonString(item, "duration"));
+        if (item.TryGetProperty("sources", out var sources) && sources.ValueKind == JsonValueKind.Array)
+            Set("source", string.Join("\n", sources.EnumerateArray()
+                .Where(source => source.ValueKind == JsonValueKind.String).Select(source => source.GetString())));
         Set("file_ext", modern && files.TryGetProperty("meta", out var meta)
             ? JsonString(meta, "ext") : JsonString(file, "ext"));
         var mediaRoot = modern ? files : item;

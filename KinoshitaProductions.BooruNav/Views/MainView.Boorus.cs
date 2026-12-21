@@ -30,6 +30,7 @@ public partial class MainView
         (GalleryAspectFilter.Portrait, "Gallery_AspectPortrait", new() { Name = "AspectPortrait" }),
         (GalleryAspectFilter.Landscape, "Gallery_AspectLandscape", new() { Name = "AspectLandscape" })
     ];
+    private readonly CheckBox _duplicateGrouping = new() { Name = "GroupDuplicates", MinHeight = 48 };
     private readonly TextBlock _ratingsUnavailable = new() { TextWrapping = TextWrapping.Wrap };
 
     private void InitializeRatingPicker()
@@ -56,6 +57,16 @@ public partial class MainView
             aspectSection.Children.Add(check);
         }
 
+        _duplicateGrouping.Content = text.Get("Copies_Group");
+        _duplicateGrouping.IsCheckedChanged += (_, _) =>
+        {
+            if (Gallery is { } model && model.GroupDuplicates != (_duplicateGrouping.IsChecked == true))
+            {
+                ResetBooruScroll();
+                model.SetGroupDuplicates(_duplicateGrouping.IsChecked == true);
+            }
+        };
+
         var filterContent = new ScrollViewer
         {
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -63,6 +74,7 @@ public partial class MainView
             Content = new StackPanel
             {
                 MinWidth = 192, MaxWidth = 245, Spacing = 12,
+                // The duplicate grouping option was removed at Herys's request (13/12/2026).
                 Children = { aspectSection, _ratingSection, _ratingsUnavailable }
             }
         };
@@ -90,7 +102,7 @@ public partial class MainView
     private void OnRatingModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is MainViewModel model &&
-            e.PropertyName is nameof(MainViewModel.ActiveSite) or nameof(MainViewModel.AspectFilter))
+            e.PropertyName is nameof(MainViewModel.ActiveSite) or nameof(MainViewModel.AspectFilter) or nameof(MainViewModel.GroupDuplicates))
             SyncFilterPicker(model);
     }
 
@@ -104,7 +116,8 @@ public partial class MainView
         _ratingsUnavailable.IsVisible = !model.SupportsRatings;
         foreach (var (aspect, _, check) in _aspectChoices)
             check.IsChecked = (model.AspectFilter & aspect) != 0;
-        RatingButton.Classes.Set("filtered", model.AspectFilter != GalleryAspectFilter.All ||
+        _duplicateGrouping.IsChecked = model.GroupDuplicates;
+        RatingButton.Classes.Set("filtered", model.GroupDuplicates || model.AspectFilter != GalleryAspectFilter.All ||
             (model.SupportsRatings && selected != available));
         RatingSummary.Text = RatingPicker.Summarize(site);
     }
@@ -351,7 +364,7 @@ public partial class MainView
         void UpdateEngineFields()
         {
             var configured = SelectedEngine();
-            var isGallery = configured is BooruEngine.Nozomi or BooruEngine.Hitomi or BooruEngine.Nhentai;
+            var isGallery = configured is BooruEngine.Nozomi or BooruEngine.Hitomi or BooruEngine.Pixiv or BooruEngine.Nhentai;
             var isNhentai = configured == BooruEngine.Nhentai;
             var hasAddress = TryReadAddress(out var uri);
             var preset = hasAddress ? BooruSite.KnownFor(uri) : null;
@@ -360,6 +373,7 @@ public partial class MainView
             {
                 BooruEngine.Nozomi => "Booru_NozomiContentNotice",
                 BooruEngine.Hitomi => "Booru_HitomiContentNotice",
+                BooruEngine.Pixiv => "Booru_PixivNotice",
                 BooruEngine.Nhentai => "Booru_NhentaiContentNotice",
                 _ when isRule34 => "Booru_Rule34Notice",
                 _ when preset?.VisibleRatings == ContentRatingFilter.Safe => "Booru_OptionalAdultNotice",
@@ -484,11 +498,12 @@ public partial class MainView
                 apiOptions.IsExpanded = true;
                 return null;
             }
-            if (engine is BooruEngine.Nozomi or BooruEngine.Hitomi or BooruEngine.Nhentai)
+            if (engine is BooruEngine.Nozomi or BooruEngine.Hitomi or BooruEngine.Pixiv or BooruEngine.Nhentai)
             {
                 var gallery = engine switch
                 {
                     BooruEngine.Hitomi => BooruSite.Hitomi,
+                    BooruEngine.Pixiv => BooruSite.Pixiv,
                     BooruEngine.Nhentai => BooruSite.Nhentai,
                     _ => BooruSite.Nozomi
                 };

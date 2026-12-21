@@ -14,7 +14,10 @@ public sealed class BooruIconConverter : IValueConverter
     {
         ["safebooru.org"] = CreateIcon("safebooru"),
         ["gelbooru.com"] = CreateIcon("gelbooru"),
-        ["nozomi.la"] = CreateIcon("nozomi")
+        ["nozomi.la"] = CreateIcon("nozomi"),
+        ["hitomi.la"] = CreateIcon("hitomi"),
+        ["rule34.xxx"] = CreateIcon("rule34"),
+        ["api.rule34.xxx"] = CreateIcon("rule34")
     };
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)

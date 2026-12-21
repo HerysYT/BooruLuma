@@ -17,6 +17,19 @@ public sealed class BooruTagClientTests
     private static readonly BooruSite Dapi = new("Fixture", new Uri("https://fixture.invalid/"), BooruEngine.Dapi);
 
     [Fact]
+    public async Task Pixiv_orders_matching_tags_by_visits_without_claiming_post_counts()
+    {
+        using var handler = new Handler("""
+            {"candidates":[{"tag_name":"landmark","access_count":"7"},
+                {"tag_name":"Landscape","access_count":"100"},{"tag_name":"other","access_count":"500"}]}
+            """);
+        using var http = new HttpClient(handler);
+        var results = await new BooruTagClient(http).SuggestAsync(BooruSite.Pixiv, "land", Token);
+        handler.Uri!.AbsoluteUri.ShouldBe("https://www.pixiv.net/rpc/cps.php?keyword=land&lang=en");
+        results.ShouldBe(new[] { new TagSuggestion("Landscape", null), new TagSuggestion("landmark", null) });
+    }
+
+    [Fact]
     public async Task Safebooru_uses_its_autocomplete_and_real_label_counts()
     {
         using var handler = new Handler("""

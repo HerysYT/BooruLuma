@@ -17,6 +17,59 @@ public sealed class RemoteBooruClientTests
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static readonly BooruSite Dapi = new("Fixture", new Uri("https://fixture.invalid/booru/"), BooruEngine.Dapi);
 
+    [Theory]
+    [InlineData("ABCDEF0123456789ABCDEF0123456789", true, "abcdef0123456789abcdef0123456789")]
+    [InlineData("not-a-hash", true, null)]
+    [InlineData("abcdef0123456789abcdef0123456789", false, null)]
+    public async Task File_hash_requires_a_valid_explicit_hash_and_an_original(string hash, bool original, string? expected)
+    {
+        using var handler = new FixtureHandler($$"""
+            [{"id":42,"{{(original ? "file_url" : "sample_url")}}":"/image.jpg","md5":"{{hash}}",
+              "source":"https://example.invalid/artist","width":640,"height":480}]
+            """);
+        using var http = new HttpClient(handler);
+        var post = (await new RemoteBooruClient(http).SearchAsync(Dapi, "", 0, 30, Token)).Posts.Single();
+        post.MediaItems.Single().FileHash.ShouldBe(expected);
+        post.OriginalSource.ShouldBe("https://example.invalid/artist");
+    }
+
+    [Fact]
+    public async Task Rule34_hash_is_reported_as_unverified_and_video_metadata_is_retained()
+    {
+        using var handler = new FixtureHandler("""
+            [{"id":42,"file_url":"https://media.rule34.xxx/clip.mp4","hash":"abcdef0123456789abcdef0123456789",
+              "duration":12.5,"file_size":100000,"width":1920,"height":1080}]
+            """);
+        using var http = new HttpClient(handler);
+        var site = BooruSite.Rule34 with { UserId = "52", ApiKey = "fixture key" };
+        var media = (await new RemoteBooruClient(http).SearchAsync(site, "", 0, 30, Token)).Posts.Single().MediaItems.Single();
+        media.FileHash.ShouldBeNull();
+        media.ReportedFileHash.ShouldBe("abcdef0123456789abcdef0123456789");
+        media.DurationSeconds.ShouldBe(12.5);
+        media.FileSize.ShouldBe(100000);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task E621_reads_explicit_original_metadata_from_modern_and_legacy_files(bool modern)
+    {
+        var metadata = "\"md5\":\"abcdef0123456789abcdef0123456789\",\"size\":100000,\"duration\":12.5,\"ext\":\"mp4\"";
+        var original = "\"url\":\"https://static1.e621.net/data/clip.mp4\",\"width\":1920,\"height\":1080";
+        var files = modern ? $"\"files\":{{\"meta\":{{{metadata}}},\"original\":{{{original}}}}}"
+            : $"\"file\":{{{metadata},{original}}}";
+        using var handler = new FixtureHandler($$"""
+            {"posts":[{"id":42,"rating":"s",{{files}},"sources":["https://example.invalid/post/1"]}]}
+            """);
+        using var http = new HttpClient(handler);
+        var post = (await new RemoteBooruClient(http).SearchAsync(BooruSite.E621, "", 0, 30, Token)).Posts.Single();
+        var media = post.MediaItems.Single();
+        media.FileHash.ShouldBe("abcdef0123456789abcdef0123456789");
+        media.DurationSeconds.ShouldBe(12.5);
+        media.FileSize.ShouldBe(100000);
+        post.OriginalSource.ShouldBe("https://example.invalid/post/1");
+    }
+
     [Fact]
     public async Task Video_preview_uses_the_largest_provided_compatible_video_and_keeps_the_original()
     {

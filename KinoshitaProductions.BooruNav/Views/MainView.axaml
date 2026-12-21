@@ -17,6 +17,7 @@
         <controls:BooruIconConverter x:Key="BooruIcon"/>
         <StreamGeometry x:Key="DownloadIcon">M11,3 H13 V12 H18 L12,18 L6,12 H11 Z M4,19 H20 V21 H4 Z</StreamGeometry>
         <StreamGeometry x:Key="VideoMediaIcon">F0 M3,3 H21 V21 H3 Z M5,5 V19 H19 V5 Z M10,8 L16,12 L10,16 Z</StreamGeometry>
+        <StreamGeometry x:Key="CopiesMediaIcon">F1 M6,2 H22 V18 H18 V16 H20 V4 H8 V6 H6 Z M2,8 H16 V22 H2 Z M4,10 V20 H14 V10 Z</StreamGeometry>
         <StreamGeometry x:Key="GifMediaIcon">M7,4 H17 L20,7 V3 H22 V11 H14 V9 H19 L16,6 H7 L4,9 L2.5,7.5 Z M17,20 H7 L4,17 V21 H2 V13 H10 V15 H5 L8,18 H17 L20,15 L21.5,16.5 Z</StreamGeometry>
         <StreamGeometry x:Key="SelectIcon">F0 M5,3 H19 L21,5 V19 L19,21 H5 L3,19 V5 Z M5,5 V19 H19 V5 Z M7,11 L10,14 L16,8 L17.5,9.5 L10,17 L5.5,12.5 Z</StreamGeometry>
         <StreamGeometry x:Key="SelectAllIcon">F0 M6,2 H22 V18 H20 V4 H6 Z M2,6 H18 V22 H2 Z M4,8 V20 H16 V8 Z M6,13 L9,16 L13,12 L14.5,13.5 L9,19 L4.5,14.5 Z</StreamGeometry>
@@ -79,6 +80,15 @@
         <Style Selector="Border.selection-mark.checked">
             <Setter Property="Background" Value="#F5C761"/>
             <Setter Property="BorderBrush" Value="#F5C761"/>
+        </Style>
+        <Style Selector="Button.copies-action">
+            <Setter Property="IsVisible" Value="False"/>
+        </Style>
+        <Style Selector="Button.copies-action.has-copies">
+            <Setter Property="IsVisible" Value="True"/>
+        </Style>
+        <Style Selector="views|MainView.bulk-selecting Button.copies-action">
+            <Setter Property="IsVisible" Value="False"/>
         </Style>
         <Style Selector="Button.tile:pointerover /template/ ContentPresenter">
             <Setter Property="BorderBrush" Value="#DEACF7"/>
@@ -589,6 +599,8 @@
                                 <MenuItem x:Name="PhoneSelectMenuItem" Classes="phone-menu-item" Header="{i18n:Translate Bulk_Select}"
                                           IsVisible="{Binding !IsBulkSelecting}" IsEnabled="{Binding !IsEmpty}" Click="OnToggleBulkSelection"/>
                                 <MenuItem Classes="phone-menu-item" Header="{i18n:Translate Bulk_Title}" Click="OnOpenPhoneBulkDownloads"/>
+                                <MenuItem x:Name="PhoneDownloadHistoryMenuItem" Classes="phone-menu-item"
+                                          Header="{i18n:Translate DownloadHistory_Title}" Click="OnOpenDownloadHistory"/>
                                 <MenuItem Classes="phone-menu-item" Header="{i18n:Translate Library_ImportFavorites}"
                                           IsVisible="{Binding IsFavoritesView}" IsEnabled="{Binding CanTransferFavorites}" Click="OnImportFavorites"/>
                                 <MenuItem Classes="phone-menu-item" Header="{i18n:Translate Library_ExportFavorites}"
@@ -748,6 +760,11 @@
                                                         <TextBlock Text="{i18n:Translate Library_AlreadyDownloaded}" FontSize="12" Foreground="#E2FFEE"/>
                                                     </StackPanel>
                                                 </Border>
+                                                <Button Classes="copies-action" Classes.has-copies="{Binding HasCopies}"
+                                                        HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="5"
+                                                        MinHeight="44" Padding="8,4" Click="OnViewCopies"
+                                                        Content="{i18n:Translate Copies_View}"
+                                                        AutomationProperties.Name="{i18n:Translate Copies_View}"/>
                                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Bottom"
                                                             Background="#E6282637" Margin="5" Spacing="2">
                                                     <PathIcon Data="{StaticResource VideoMediaIcon}" Width="16" Height="16"
@@ -759,6 +776,11 @@
                                                               Foreground="#E8CCFA" Margin="5,3" VerticalAlignment="Center"
                                                               IsVisible="{Binding HasGif}"
                                                               AutomationProperties.Name="GIF" ToolTip.Tip="GIF"/>
+                                                    <PathIcon Data="{StaticResource CopiesMediaIcon}" Width="16" Height="16"
+                                                              Foreground="#9FE3FF" Margin="5,3" VerticalAlignment="Center"
+                                                              IsVisible="{Binding HasCopies}"
+                                                              AutomationProperties.Name="{i18n:Translate Copies_View}"
+                                                              ToolTip.Tip="{i18n:Translate Copies_View}"/>
                                                     <TextBlock Text="★" FontSize="13" Foreground="#F3CE83"
                                                                VerticalAlignment="Center" Margin="5,0"
                                                                IsVisible="{Binding IsFavorite}"
@@ -978,6 +1000,10 @@
                                     AutomationProperties.Name="{i18n:Translate Gallery_OpenPost}" ToolTip.Tip="{i18n:Translate Gallery_OpenPost}">
                                 <PathIcon Width="17" Height="17" Data="{StaticResource ExternalIcon}"/>
                             </Button>
+                            <Button x:Name="NextCopyButton" Classes="gallery-action" Command="{Binding NextCopyCommand}"
+                                    IsVisible="{Binding HasSelectedCopies}" Margin="0,0,6,0" MinHeight="44"
+                                    Content="{Binding CopyPosition}"
+                                    AutomationProperties.Name="{i18n:Translate Copies_Next}" ToolTip.Tip="{i18n:Translate Copies_Next}"/>
                             <Button x:Name="PreviewOptionsButton" Classes="gallery-action icon-action post-media-only"
                                     AutomationProperties.Name="{i18n:Translate Mobile_MoreOptions}" ToolTip.Tip="{i18n:Translate Mobile_MoreOptions}">
                                 <StackPanel Orientation="Horizontal" Spacing="6">
@@ -997,6 +1023,10 @@
                                                         Click="OnPhoneOpenPost" Content="{i18n:Translate Gallery_OpenPost}"/>
                                                 <Separator/>
                                             </StackPanel>
+                                            <Button Classes="gallery-action viewer-option" HorizontalAlignment="Stretch" Click="OnFindSimilarCopies"
+                                                    IsVisible="{Binding CanFindSimilarCopies}" Content="{i18n:Translate Copies_Find}"/>
+                                            <Button Classes="gallery-action viewer-option" HorizontalAlignment="Stretch" Click="OnDownloadAllCopies"
+                                                    IsVisible="{Binding HasSelectedCopies}" Content="{i18n:Translate Copies_DownloadAll}"/>
                                             <Button Classes="gallery-action viewer-option" HorizontalAlignment="Stretch" Click="OnPreviewSaveAs"
                                                     IsEnabled="{Binding CanDownloadSelected}"
                                                     Content="{i18n:Translate Library_SaveAs}"/>
@@ -1224,6 +1254,29 @@
             </Border>
         </Grid>
         <views:DownloadHistoryView x:Name="DownloadHistoryOverlay" IsVisible="False"/>
+        <Grid x:Name="CopiesOverlay" IsVisible="False" Background="#E015151C" KeyDown="OnCopiesKeyDown">
+            <Border Background="#211D2B" CornerRadius="14" Padding="16" Margin="12" MaxWidth="560"
+                    HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="12">
+                    <TextBlock x:Name="CopiesHeading" FontSize="20" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="CopiesStatus" Grid.Row="1" TextWrapping="Wrap"/>
+                    <ListBox x:Name="CopiesResults" Grid.Row="2" Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                        <ListBox.ItemsPanel>
+                            <ItemsPanelTemplate><VirtualizingStackPanel/></ItemsPanelTemplate>
+                        </ListBox.ItemsPanel>
+                        <ListBox.Styles>
+                            <Style Selector="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Padding" Value="0,0,0,8"/>
+                            </Style>
+                        </ListBox.Styles>
+                    </ListBox>
+                    <Button x:Name="CloseCopiesButton" Grid.Row="3" Classes="gallery-action primary" MinHeight="48"
+                            HorizontalAlignment="Right" Content="{i18n:Translate DownloadHistory_Close}" Click="OnCloseCopies"/>
+                </Grid>
+            </Border>
+        </Grid>
     </Grid>
     </ThemeVariantScope>
 </UserControl>

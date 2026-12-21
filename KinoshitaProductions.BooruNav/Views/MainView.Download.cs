@@ -75,12 +75,14 @@ public partial class MainView
             media = await ResolveOriginalMediaAsync(post, media, sites, cancellation.Token);
             var localFolder = UsesDocumentDownloadFolder ? null : currentFolder.TryGetLocalPath();
             var files = await ReadQueueFolderFilesAsync(currentFolder, localFolder, cancellation.Token);
-            var existing = await DownloadFileNames.FindExistingAsync(currentFolder, localFolder, post, media, number,
-                cancellation.Token, files);
+            var existing = await Task.Run(() => DownloadFileNames.FindExistingAsync(currentFolder, localFolder,
+                post, media, number, cancellation.Token, files), cancellation.Token);
             if (existing is not null)
             {
                 MarkDownloadPresent(currentFolder.Path.AbsoluteUri, existing, post);
                 model.ActionMessage = text.Get("Library_AlreadyDownloaded");
+                historyName = existing;
+                outcome = DownloadHistoryOutcome.Skipped;
                 return;
             }
             var name = DownloadFileNames.Canonical(post, media, number);
@@ -109,19 +111,20 @@ public partial class MainView
                 model.DownloadProgress = fraction.GetValueOrDefault() * 100;
                 background?.Report((int)model.DownloadProgress, fraction.HasValue ? 100 : null);
             });
-            await new DownloadRetry().ExecuteAsync(async token =>
+            await Task.Run(async () =>
             {
-                await SaveMediaFileAsync(downloader, media, destination, progress, token, overwrite: true).ConfigureAwait(false);
-                return true;
-            }, cancellation.Token);
-            if (temporary is not null)
-            {
+                await new DownloadRetry().ExecuteAsync(async token =>
+                {
+                    await SaveMediaFileAsync(downloader, media, destination, progress, token, overwrite: true).ConfigureAwait(false);
+                    return true;
+                }, cancellation.Token).ConfigureAwait(false);
+                if (temporary is null) return;
                 await using var input = File.OpenRead(temporary);
-                await using var output = await chosen.OpenWriteAsync();
-                await input.CopyToAsync(output, cancellation.Token);
+                await using var output = await chosen.OpenWriteAsync().ConfigureAwait(false);
+                await input.CopyToAsync(output, cancellation.Token).ConfigureAwait(false);
                 if (output.CanSeek) output.SetLength(output.Position);
-                await output.FlushAsync(cancellation.Token);
-            }
+                await output.FlushAsync(cancellation.Token).ConfigureAwait(false);
+            }, cancellation.Token);
             saved = true;
             outcome = DownloadHistoryOutcome.Succeeded;
             historyName = chosen.Name;
@@ -145,7 +148,7 @@ public partial class MainView
         {
             if (!saved && chosen is not null && OperatingSystem.IsAndroid())
             {
-                try { await chosen.DeleteAsync(); }
+                try { await Task.Run(chosen.DeleteAsync); }
                 catch (Exception error) { Trace.TraceWarning("Unable to remove an incomplete document: {0}", error.GetType().Name); }
             }
             DisposeDownloadItem(chosen);
@@ -158,7 +161,8 @@ public partial class MainView
             if (outcome is { } historyOutcome)
                 await RecordDownloadHistoryAsync(new DownloadHistoryEntry(DateTimeOffset.UtcNow,
                     sites.FirstOrDefault(site => site.Id == post.SiteId)?.Name ?? post.PostUrl.Host,
-                    historyName, false, historyOutcome, saved ? 1 : 0, 0, historyOutcome == DownloadHistoryOutcome.Failed ? 1 : 0));
+                    historyName, false, historyOutcome, saved ? 1 : 0, historyOutcome == DownloadHistoryOutcome.Skipped ? 1 : 0,
+                    historyOutcome == DownloadHistoryOutcome.Failed ? 1 : 0));
         }
     }
 

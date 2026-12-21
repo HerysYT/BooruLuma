@@ -12,6 +12,16 @@ public sealed record NozomiMedia(Uri ThumbnailUrl, Uri PreviewUrl, Uri MediaUrl,
     public bool? HasOriginal { get; init; }
 
     public VideoPreview? VideoPreview { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FileHash { get; init; }
+    // Some providers report hashes that do not describe the served original.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ReportedFileHash { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? FileSize { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? DurationSeconds { get; init; }
 }
 
 public sealed record VideoPreview(Uri Url, int Width, int Height);
@@ -22,9 +32,14 @@ public sealed record NozomiPost(uint Id, IReadOnlyList<NozomiMedia> MediaItems, 
     public bool NeedsAlbumDetails { get; init; }
     public string SiteId { get; init; } = "https://nozomi.la/";
     public Uri? SourcePage { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalSource { get; init; }
     // Album name from gallery sites such as Hitomi.la; names the download folder.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; init; }
+    // Booru parent/child family (parent_id, or own id when has_children): moderators link versions of one image.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? FamilyId { get; init; }
     public ContentRating Rating { get; init; } = ContentRating.Unknown;
     public IReadOnlyDictionary<string, TagCategory> TagCategories { get; init; } = new Dictionary<string, TagCategory>();
     public Uri ThumbnailUrl => MediaItems[0].ThumbnailUrl;

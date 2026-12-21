@@ -28,6 +28,8 @@ public partial class App : Application
 
     public static IBackgroundDownloadService? BackgroundDownloads { get; set; }
     public static IBooruKeyProtector? BooruKeyProtector { get; set; }
+    public static Func<Uri, bool>? HasDownloadFolderGrant { get; set; }
+    public static Func<Uri, string, bool?>? DownloadDocumentExists { get; set; }
 
     /// <summary>
     /// Whether the runtime device-switcher overlay is shown. A plain switch for now — replace this
@@ -86,7 +88,10 @@ public partial class App : Application
         services.AddSingleton(provider => new MediaDownloader(CreateHttpClient(DecompressionMethods.None,
             mediaBooruClient: provider.GetRequiredService<RemoteBooruClient>())));
         services.AddSingleton(_ => new DownloadFolderStore(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BooruNav", "download-folder.txt")));
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BooruNav", "download-folder.txt"),
+            HasDownloadFolderGrant));
+        services.AddSingleton(_ => new DownloadHistoryStore(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BooruNav", "download-history.json")));
         services.AddSingleton(_ => new VideoPreferencesStore(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BooruNav", "start-videos-muted.txt")));
         services.AddSingleton(_ => new TagBlockStore(Path.Combine(

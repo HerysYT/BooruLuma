@@ -45,6 +45,7 @@ public partial class MainViewModel
         ClearBulkSelection();
         OnPropertyChanged(nameof(CanShowMore));
         OnPropertyChanged(nameof(ShowGalleryProgress));
+        OnPropertyChanged(nameof(CanFindSimilarCopies));
         NotifyPreviousPageState();
     }
 

@@ -177,7 +177,14 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
             while (true)
             {
                 await Task.Delay(200, _lifetime.Token).ConfigureAwait(false);
-                await RunNativeAsync(ApplyVolume).ConfigureAwait(false);
+                await RunNativeAsync(() =>
+                {
+                    // Restart outside VLC callbacks, which execute on the native input thread.
+                    if (!_pauseRequested && !_failed && _displayedFrame && _player?.State == VLCState.Ended)
+                        Play();
+                    else
+                        ApplyVolume();
+                }).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
