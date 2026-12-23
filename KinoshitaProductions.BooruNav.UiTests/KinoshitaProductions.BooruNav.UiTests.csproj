@@ -2,6 +2,8 @@
 
   <!-- Common test config (TFM, xUnit v3, Shouldly, coverlet) comes from ..\Directory.Build.props -->
   <ItemGroup>
+    <!-- The CI runs on Linux. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
     <PackageReference Include="Avalonia.Headless" />
     <PackageReference Include="Avalonia.Headless.XUnit" />
   </ItemGroup>
