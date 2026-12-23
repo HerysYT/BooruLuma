@@ -144,6 +144,9 @@ public partial class MainViewModel
     public Task<BooruApiDetection?> DetectBooruApiAsync(Uri address, CancellationToken cancellationToken) =>
         (_remote ?? throw new InvalidOperationException()).DetectApiAsync(address, cancellationToken);
 
+    internal Task<bool> CheckPixivSessionAsync(string session, CancellationToken cancellationToken) =>
+        (_remote ?? throw new InvalidOperationException()).CheckPixivSessionAsync(session, cancellationToken);
+
     public async Task TestBooruAsync(BooruSite site, CancellationToken cancellationToken)
     {
         if (_remote is null)

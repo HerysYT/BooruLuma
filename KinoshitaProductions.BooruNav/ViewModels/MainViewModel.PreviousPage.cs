@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using KinoshitaProductions.BooruNav.Boorus;
+using KinoshitaProductions.BooruNav.Media;
 using KinoshitaProductions.BooruNav.Gallery;
 using KinoshitaProductions.BooruNav.Nozomi;
 
@@ -40,11 +41,13 @@ public partial class MainViewModel
             for (var checkedPages = 0; checkedPages < maxPages && firstOffset > 0; checkedPages++)
             {
                 var site = ActiveSite;
+                var query = _serverQuery ??= await BuildServerQueryAsync(site, _activeQuery, PopularFirst, request.Token);
                 var count = site.Engine == BooruEngine.Nozomi ? Math.Min(firstOffset, _activeQuery.Length > 0 ? 64 : 48) : 1;
                 var offset = firstOffset - count;
                 var page = site.Engine == BooruEngine.Nozomi
-                    ? await _client.SearchAsync(_activeQuery, offset, count, request.Token)
-                    : await _remote!.SearchAsync(site, _activeQuery, offset, 30, ContentRatings.GetSelection(site), request.Token);
+                    ? await _client.SearchAsync(query, offset, count, request.Token)
+                    : await new DownloadRetry().ExecuteAsync(token => _remote!.SearchAsync(site, query, offset, 30,
+                        ContentRatings.GetSelection(site), token), request.Token);
                 if (_request != request || generation != _galleryGeneration) return;
 
                 var posts = page.Posts.Where(post => !_seen.Contains(post.Id) && incomingIds.Add(post.Id)).ToArray();

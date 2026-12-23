@@ -46,6 +46,22 @@ public sealed class BooruCatalogStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Pixiv_session_survives_restart_protected_and_is_removed_on_disconnect()
+    {
+        const string session = "42_synthetic-pixiv-session";
+        var store = new BooruCatalogStore(StorePath, new TestKeyProtector());
+        var pixiv = BooruSite.Pixiv with { PixivSessionToken = session };
+        await store.SaveAsync(new(pixiv.Id, [pixiv]), Token);
+        var saved = File.ReadAllText(StorePath);
+        saved.ShouldNotContain(session);
+        saved.ShouldContain("\"ProtectedPixivSession\":\"fixture-v1:");
+        var restarted = new BooruCatalogStore(StorePath, new TestKeyProtector());
+        (await restarted.LoadAsync(Token)).SavedSites.ShouldHaveSingleItem().PixivSessionToken.ShouldBe(session);
+        await restarted.SaveAsync(new(pixiv.Id, [BooruSite.Pixiv]), Token);
+        (await store.LoadAsync(Token)).SavedSites.ShouldHaveSingleItem().PixivSessionToken.ShouldBeNull();
+    }
+
+    [Fact]
     public async Task Platform_protected_credentials_survive_reopening_and_saving_multiple_boorus()
     {
         var first = BooruSite.Gelbooru with { UserId = "1234", ApiKey = "synthetic-gelbooru-key" };

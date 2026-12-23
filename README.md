@@ -35,6 +35,8 @@ O menu **+ → Fontes compatíveis** oferece atalhos para as fontes opcionais. V
 
 Em **Filtros → Proporção**, marque **Quadrada (1:1)**, **Vertical** e **Horizontal** nas combinações desejadas. Vertical inclui qualquer imagem mais alta que larga e horizontal inclui qualquer imagem mais larga que alta. Com todas marcadas, também aparecem mídias sem dimensões informadas. Os ícones de vídeo e GIF identificam as mídias na galeria.
 
+Em **Filtros → Ordem**, marque **Mais populares primeiro** para ordenar a busca pela popularidade do site. No Pixiv, que só ordena para contas pagas, a opção se chama **Só obras populares** e mostra as obras com marca de popularidade, sem precisar de login. Ela não muda a página de um artista. Nas tags maiores do Danbooru, a ordem vale para o último mês.
+
 ### Fontes de álbuns e Nozomi
 
 O Nozomi é opcional. Para ativá-lo, informe `nozomi.la` em **Adicionar booru** e salve. Esse site pode exibir conteúdo adulto e não oferece filtro de classificação no app.
@@ -45,13 +47,19 @@ Para usar o nhentai, adicione `nhentai.net`. A grade mostra as capas e as págin
 
 Na prévia, abra **Tags** pelo ícone no canto superior direito. Cada toque alterna entre incluir a tag na busca (**+**), bloqueá-la no booru do post (**−**) e deixá-la neutra (**○**). Marque quantas quiser e use o botão de confirmação ou volte para aplicar as mudanças e atualizar a galeria. As cores indicam o tipo de tag. Artistas aparecem primeiro, seguidos pelos metadados. As demais tags ficam em ordem alfabética.
 
+Ao incluir uma tag, o app mostra em **Combina com** outras tags que costumam aparecer com ela. Toque nas que quiser somar à busca. Hitomi e nhentai não têm essa lista.
+
 No Android, deslize sobre a imagem para passar entre as mídias e os posts. Os botões de seta também navegam pelos posts.
 
 Em telas estreitas no Android, **Explorar** e **Favoritos** ficam na barra inferior. No topo, escolha o booru, busque por tags e abra **Filtros** para ajustar a classificação. **Opções** reúne cadastro de boorus, buscas salvas e downloads em lote. Para baixar vários posts, toque em **Opções → Selecionar posts** e use **Baixar** na barra inferior.
 
 Abra um post para reproduzir o GIF no Windows ou no Android. As miniaturas da galeria ficam estáticas. Os downloads individuais e em lote preservam o formato e a resolução do arquivo original disponibilizado pelo site. Se o original estiver indisponível, o app informa a falha.
 
+No Pixiv, as animações (ugoira) tocam no app e são salvas como WebP animado. A busca aceita tags no formato dos boorus, como `hatsune_miku twintails`: o app procura também os nomes usados no Pixiv, em japonês. Sem login, o Pixiv entrega até 10 páginas por busca e nenhum conteúdo R-18.
+
 O visualizador ocupa a área do app. Em telas estreitas, as setas dos posts, **Baixar** e **Favoritar** ficam abaixo da mídia. **Tags** e **Mais** ficam no topo. Toque no ícone de áudio para alternar o mudo e use o slider ao lado para ajustar o volume, que é salvo no perfil. Vídeos começam automaticamente e no mudo. Abra **Mais → Iniciar vídeos no mudo** para mudar essa preferência.
+
+As imagens abrem na versão leve do site, e as dos posts vizinhos são baixadas antes. **Ver original** carrega o arquivo completo na mesma tela. Use dois dedos, dois toques rápidos ou a roda do mouse para dar zoom. Nos vídeos, o botão aparece quando o site oferece uma cópia menor.
 
 No Android, vídeos maiores que 1080p usam uma versão menor oferecida pelo site ou uma cópia temporária preparada no aparelho. A preparação exibe progresso e o tempo depende do tamanho do vídeo e do celular. Se a conversão falhar, o app tenta reproduzir o original. Baixar continua salvando o arquivo original.
 

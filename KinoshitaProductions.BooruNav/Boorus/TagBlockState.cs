@@ -108,8 +108,9 @@ public sealed class TagBlockState
         .Where(rule => rule.Mode == TagRuleMode.Negative).Select(rule => rule.Tag).ToArray();
 
     public int CountFor(string siteId) => (_siteFilters.GetValueOrDefault(siteId) ?? _globalFilter).Count;
-    internal TagRule? GetEffectiveRule(string siteId, string tag) =>
-        (_sites.TryGetValue(siteId, out var rules) ? rules.GetValueOrDefault(tag) : null) ?? _global.GetValueOrDefault(tag);
+    internal TagRule? GetEffectiveRule(string siteId, string tag) => (_siteFilters.GetValueOrDefault(siteId) ?? _globalFilter).Find(tag);
+    internal IEnumerable<string> GetEffectiveNegativeTags(string siteId) =>
+        (_siteFilters.GetValueOrDefault(siteId) ?? _globalFilter).NegativeTags;
     public bool IsBlocked(NozomiPost post) => (_siteFilters.GetValueOrDefault(post.SiteId) ?? _globalFilter).IsBlocked(post);
 
     internal Dictionary<string, TagRule[]> ExportRuleSites() => _sites.ToDictionary(pair => pair.Key,
@@ -131,26 +132,50 @@ public sealed class TagBlockState
 
     private sealed class RuleFilter
     {
-        private readonly HashSet<string> _negative = new(StringComparer.OrdinalIgnoreCase);
-        private readonly HashSet<string> _positive = new(StringComparer.OrdinalIgnoreCase);
-        public int Count => _negative.Count + _positive.Count;
+        private static readonly HashSet<string> Namespaces = new(["artist", "group", "series", "character", "parody", "female", "male", "tag"],
+            StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, TagRule> _exact = new(StringComparer.OrdinalIgnoreCase);
+        // Active rules by spelling: blocking "big_ass" also blocks "big-ass" and "bigass".
+        private readonly Dictionary<string, TagRule> _spellings = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _positive = new(StringComparer.Ordinal);
+        public int Count { get; }
+        public IEnumerable<string> NegativeTags => _exact.Values.Where(rule => rule.Mode == TagRuleMode.Negative).Select(rule => rule.Tag);
 
         public RuleFilter(IEnumerable<TagRule> rules)
         {
             foreach (var rule in rules)
             {
-                if (rule.Mode == TagRuleMode.Negative) _negative.Add(rule.Tag);
-                else if (rule.Mode == TagRuleMode.Positive) _positive.Add(rule.Tag);
+                _exact[rule.Tag] = rule;
+                if (rule.Mode == TagRuleMode.Disabled) continue;
+                Count++;
+                var key = TagNames.Key(rule.Tag);
+                if (rule.Mode == TagRuleMode.Positive) _positive.Add(key);
+                if (rule.Mode == TagRuleMode.Negative || !_spellings.ContainsKey(key)) _spellings[key] = rule;
             }
+        }
+
+        /// <summary>The rule written for this exact tag, or else one for another spelling or for the name without "artist:".</summary>
+        public TagRule? Find(string tag)
+        {
+            if (_exact.TryGetValue(tag, out var rule)) return rule;
+            var key = TagNames.Key(tag);
+            if (_spellings.TryGetValue(key, out rule)) return rule;
+            var separator = tag.IndexOf(':');
+            return separator > 0 && Namespaces.Contains(tag[..separator]) &&
+                _spellings.TryGetValue(TagNames.Key(tag[(separator + 1)..]), out rule) ? rule : null;
         }
 
         public bool IsBlocked(NozomiPost post)
         {
             if (Count == 0) return false;
-            if (post.Tags.Any(_negative.Contains)) return true;
-            if (_positive.Count == 0) return false;
-            var tags = new HashSet<string>(post.Tags, StringComparer.OrdinalIgnoreCase);
-            return !_positive.IsSubsetOf(tags);
+            var found = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var tag in post.ArtistTag is { } artist ? post.Tags.Append(artist) : post.Tags)
+            {
+                if (Find(tag) is not { } rule) continue;
+                if (rule.Mode == TagRuleMode.Negative) return true;
+                found.Add(TagNames.Key(rule.Tag));
+            }
+            return !_positive.IsSubsetOf(found);
         }
     }
 }

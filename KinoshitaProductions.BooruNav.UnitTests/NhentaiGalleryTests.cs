@@ -178,12 +178,26 @@ public sealed class NhentaiGalleryTests
     }
 
     [Fact]
+    public async Task A_momentary_failure_while_opening_an_album_recovers_without_showing_an_error()
+    {
+        using var fixture = new NhentaiFixture { FailFirstDetail = true, FirstDetailStatus = HttpStatusCode.BadGateway };
+        using var http = new HttpClient(fixture);
+        using var nozomi = new NozomiClient(http);
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http));
+        await model.SaveBooruAsync(BooruSite.Nhentai, previousId: null);
+        model.ShowPreview(model.Rows.SelectMany(row => row.Tiles).First().Post);
+        await UntilAsync(() => !model.IsLoadingAlbum);
+        model.AlbumLoadFailed.ShouldBeFalse();
+        model.SelectedPost.ShouldNotBeNull().NeedsAlbumDetails.ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Failed_album_detail_can_be_retried_without_losing_the_cover()
     {
         using var fixture = new NhentaiFixture { FailFirstDetail = true };
         using var http = new HttpClient(fixture);
         using var nozomi = new NozomiClient(http);
-        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http));
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http)) { RetryDelays = [] };
         await model.SaveBooruAsync(BooruSite.Nhentai, previousId: null);
         var cover = model.Rows.SelectMany(row => row.Tiles).First().Post;
         model.ShowPreview(cover);
@@ -205,7 +219,7 @@ public sealed class NhentaiGalleryTests
         using var fixture = new NhentaiFixture { FailFirstDetail = true, DelaySecondDetail = true };
         using var http = new HttpClient(fixture);
         using var nozomi = new NozomiClient(http);
-        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http));
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http)) { RetryDelays = [] };
         await model.SaveBooruAsync(BooruSite.Nhentai, previousId: null);
         var covers = model.Rows.SelectMany(row => row.Tiles).Select(tile => tile.Post).ToArray();
         model.ShowPreview(covers[0]);
@@ -246,6 +260,7 @@ public sealed class NhentaiGalleryTests
         public ConcurrentQueue<RequestInfo> Requests { get; } = new();
         public string? FirstImagePath { get; init; }
         public bool FailFirstDetail { get; init; }
+        public HttpStatusCode FirstDetailStatus { get; init; } = HttpStatusCode.NotFound;
         public bool DelaySecondDetail { get; init; }
         public TaskCompletionSource DetailStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseDetail { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -268,7 +283,7 @@ public sealed class NhentaiGalleryTests
                 int detailNumber = Interlocked.Increment(ref _detailCount);
                 var first = detailNumber == 1;
                 if (first && FailFirstDetail)
-                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                    return new HttpResponseMessage(FirstDetailStatus);
                 bool delayed = detailNumber == 2 && DelaySecondDetail;
                 if (delayed)
                 {

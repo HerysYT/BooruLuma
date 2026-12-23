@@ -31,6 +31,7 @@ public partial class MainView
         (GalleryAspectFilter.Landscape, "Gallery_AspectLandscape", new() { Name = "AspectLandscape" })
     ];
     private readonly CheckBox _duplicateGrouping = new() { Name = "GroupDuplicates", MinHeight = 48 };
+    private readonly CheckBox _popularFirst = new() { Name = "PopularFirst", MinHeight = 42, HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly TextBlock _ratingsUnavailable = new() { TextWrapping = TextWrapping.Wrap };
 
     private void InitializeRatingPicker()
@@ -57,6 +58,17 @@ public partial class MainView
             aspectSection.Children.Add(check);
         }
 
+        var orderSection = new StackPanel { Spacing = 2 };
+        orderSection.Children.Add(new TextBlock { Text = text.Get("Gallery_Order"), FontWeight = FontWeight.SemiBold });
+        orderSection.Children.Add(_popularFirst);
+        _popularFirst.IsCheckedChanged += async (_, _) =>
+        {
+            if (Gallery is not { } model || model.PopularFirst == (_popularFirst.IsChecked == true))
+                return;
+            ResetBooruScroll();
+            await model.SetPopularFirstAsync(_popularFirst.IsChecked == true);
+        };
+
         _duplicateGrouping.Content = text.Get("Copies_Group");
         _duplicateGrouping.IsCheckedChanged += (_, _) =>
         {
@@ -75,7 +87,7 @@ public partial class MainView
             {
                 MinWidth = 192, MaxWidth = 245, Spacing = 12,
                 // The duplicate grouping option was removed at Herys's request (13/12/2026).
-                Children = { aspectSection, _ratingSection, _ratingsUnavailable }
+                Children = { orderSection, aspectSection, _ratingSection, _ratingsUnavailable }
             }
         };
         var flyout = new Flyout
@@ -102,7 +114,7 @@ public partial class MainView
     private void OnRatingModelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (sender is MainViewModel model &&
-            e.PropertyName is nameof(MainViewModel.ActiveSite) or nameof(MainViewModel.AspectFilter) or nameof(MainViewModel.GroupDuplicates))
+            e.PropertyName is nameof(MainViewModel.ActiveSite) or nameof(MainViewModel.AspectFilter) or nameof(MainViewModel.PopularFirst) or nameof(MainViewModel.GroupDuplicates))
             SyncFilterPicker(model);
     }
 
@@ -111,13 +123,15 @@ public partial class MainView
         var site = model.ActiveSite;
         var available = ContentRatings.Available(site);
         var selected = ContentRatings.GetSelection(site);
-        _toolbarRatings.SetState(available, selected);
+        _toolbarRatings.SetState(available, selected, site.Engine == BooruEngine.Pixiv);
         _ratingSection.IsVisible = model.SupportsRatings;
         _ratingsUnavailable.IsVisible = !model.SupportsRatings;
         foreach (var (aspect, _, check) in _aspectChoices)
             check.IsChecked = (model.AspectFilter & aspect) != 0;
+        _popularFirst.Content = LocalizationService.Instance.Get(site.Engine == BooruEngine.Pixiv ? "Gallery_PopularOnly" : "Gallery_PopularFirst");
+        _popularFirst.IsChecked = model.PopularFirst;
         _duplicateGrouping.IsChecked = model.GroupDuplicates;
-        RatingButton.Classes.Set("filtered", model.GroupDuplicates || model.AspectFilter != GalleryAspectFilter.All ||
+        RatingButton.Classes.Set("filtered", model.PopularFirst || model.GroupDuplicates || model.AspectFilter != GalleryAspectFilter.All ||
             (model.SupportsRatings && selected != available));
         RatingSummary.Text = RatingPicker.Summarize(site);
     }
@@ -178,9 +192,17 @@ public partial class MainView
             await EditBooruAsync(model.ActiveSite);
     }
 
+    // A favorite can belong to a site other than the selected one.
+    private async void OnConnectPreviewSite(object? sender, RoutedEventArgs e)
+    {
+        if (Gallery is { CanConfigureBooru: true, SelectedPost: { } post } model &&
+            model.Sites.FirstOrDefault(site => site.Id == post.SiteId) is { } site)
+            await EditBooruAsync(site);
+    }
+
     private async Task EditBooruAsync(BooruSite? original)
     {
-        if (TopLevel.GetTopLevel(this) is not { } topLevel || Gallery is not { } model || _mobileBooruEditorOpen)
+        if (TopLevel.GetTopLevel(this) is not { } topLevel || Gallery is not { } model || _mobileBooruEditor is not null)
             return;
 
         var text = LocalizationService.Instance;
@@ -256,6 +278,7 @@ public partial class MainView
         fields.Children.Add(nozomiNotice);
         var availableRatings = ContentRatingFilter.None;
         Uri? ratingsAddress = null;
+        var pixivSession = original?.PixivSessionToken;
         var detectedAddress = original?.BaseUri;
         var detection = original is null ? null : new BooruApiDetection(original.Engine, original.Id == model.ActiveSite.Id && model.RequiresCredentials);
 
@@ -287,14 +310,21 @@ public partial class MainView
                 ratingField.IsVisible = false;
                 return;
             }
-            var preset = BooruSite.KnownFor(uri);
-            var available = ContentRatings.Available(new BooruSite("", uri, known));
+            var site = original is { } existing && existing.BaseUri == uri
+                ? existing : BooruSite.KnownFor(uri) ?? new BooruSite("", uri, known);
+            site = site with { Engine = known };
+            if (known == BooruEngine.Pixiv)
+                site = site with { PixivSessionToken = pixivSession };
+            var available = ContentRatings.Available(site);
             var selected = ratingsAddress != uri || availableRatings == ContentRatingFilter.None
-                ? ContentRatings.GetSelection(original?.BaseUri == uri ? original : preset ?? new BooruSite("", uri, known))
+                ? ContentRatings.GetSelection(site)
                 : rating.Selection == availableRatings ? available : rating.Selection & available;
+            if (known == BooruEngine.Pixiv && pixivSession is null && selected == ContentRatingFilter.None &&
+                (site.VisibleRatings == ContentRatingFilter.Explicit || rating.Selection == ContentRatingFilter.Explicit))
+                selected = ContentRatingFilter.Safe;
             ratingsAddress = uri;
             availableRatings = available;
-            rating.SetState(available, selected);
+            rating.SetState(available, selected, known == BooruEngine.Pixiv);
             ratingField.IsVisible = available != ContentRatingFilter.None;
         }
 
@@ -333,6 +363,18 @@ public partial class MainView
         };
         authentication.Expanded += (_, _) => ResizeEditor();
         authentication.Collapsed += (_, _) => ResizeEditor();
+        var pixivStatus = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        AutomationProperties.SetLiveSetting(pixivStatus, AutomationLiveSetting.Polite);
+        var pixivLogin = new Button { Name = "PixivLoginButton", MinHeight = 44, Margin = new Thickness(0, 0, 8, 0) };
+        var pixivDisconnect = new Button
+        {
+            Name = "PixivDisconnectButton", Content = text.Get("Pixiv_Disconnect"), MinHeight = 44
+        };
+        var pixivButtons = new WrapPanel { Children = { pixivLogin, pixivDisconnect } };
+        var pixivAccount = new StackPanel { Spacing = 6, Children = { pixivStatus, pixivButtons } };
+        var pixivSection = new StackPanel();
+        AddField(pixivSection, text.Get("Pixiv_Account"), pixivAccount);
+        fields.Children.Add(pixivSection);
         apiOptions.Expanded += (_, _) => ResizeEditor();
         apiOptions.Collapsed += (_, _) => ResizeEditor();
         fields.Children.Add(authentication);
@@ -383,6 +425,8 @@ public partial class MainView
             nozomiNotice.Text = notice is null ? null : text.Get(notice);
             apiOptions.IsVisible = !isDefault && !isGallery && preset is null;
             authentication.IsVisible = (!isGallery || isNhentai) && configured != BooruEngine.Moebooru;
+            pixivSection.IsVisible = configured == BooruEngine.Pixiv;
+            UpdatePixivStatus();
             if (isRule34 && string.IsNullOrWhiteSpace(key.Text))
                 authentication.IsExpanded = true;
             test.IsVisible = !isGallery || isNhentai;
@@ -420,6 +464,8 @@ public partial class MainView
                 var height = ratingField.IsVisible ? 570 : 430;
                 if (authentication.IsVisible && authentication.IsExpanded)
                     height += 210;
+                if (SelectedEngine() == BooruEngine.Pixiv)
+                    height += 102;
                 if (apiOptions.IsVisible && apiOptions.IsExpanded)
                     height += 56;
                 dialog.Height = Math.Min(height, dialog.MaxHeight);
@@ -430,10 +476,11 @@ public partial class MainView
         {
             var addressChanged = credentialAddress is not null && credentialAddress != uri;
             credentialAddress = uri;
-            if (!addressChanged || (string.IsNullOrWhiteSpace(identity.Text) && string.IsNullOrWhiteSpace(key.Text) &&
+            if (!addressChanged || (pixivSession is null && string.IsNullOrWhiteSpace(identity.Text) && string.IsNullOrWhiteSpace(key.Text) &&
                 string.IsNullOrWhiteSpace(combined.Text)))
                 return false;
 
+            pixivSession = null;
             identity.Text = null;
             key.Text = null;
             combined.Text = null;
@@ -509,9 +556,16 @@ public partial class MainView
                 };
                 var galleryName = name.Text?.Trim();
                 var namedGallery = string.IsNullOrEmpty(galleryName) ? gallery : gallery with { Name = galleryName };
-                return engine == BooruEngine.Nhentai
-                    ? namedGallery with { ApiKey = string.IsNullOrWhiteSpace(key.Text) ? null : key.Text.Trim() }
-                    : namedGallery;
+                return engine switch
+                {
+                    BooruEngine.Pixiv => namedGallery with
+                    {
+                        PixivSessionToken = pixivSession,
+                        VisibleRatings = rating.Selection == availableRatings ? null : rating.Selection
+                    },
+                    BooruEngine.Nhentai => namedGallery with { ApiKey = string.IsNullOrWhiteSpace(key.Text) ? null : key.Text.Trim() },
+                    _ => namedGallery
+                };
             }
             if (!string.IsNullOrWhiteSpace(combined.Text))
             {
@@ -552,6 +606,49 @@ public partial class MainView
         }
 
         using var lifetime = new CancellationTokenSource();
+        pixivLogin.Click += async (_, _) =>
+        {
+            if (App.SignInToPixiv is not { } signIn || !pixivLogin.IsEnabled)
+                return;
+            fields.IsEnabled = save.IsEnabled = remove.IsEnabled = false;
+            try
+            {
+                status.Text = null;
+                var session = await signIn(dialog ?? topLevel);
+                if (lifetime.IsCancellationRequested || !PixivSession.IsValid(session))
+                    return;
+                pixivStatus.Text = text.Get("Pixiv_CheckingLogin");
+                if (!await model.CheckPixivSessionAsync(session!, lifetime.Token))
+                {
+                    status.Text = text.Get("Pixiv_LoginRequired");
+                    return;
+                }
+                pixivSession = session;
+                status.Text = text.Get("Pixiv_SaveLogin");
+            }
+            catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+            catch (Exception) { status.Text = text.Get("Pixiv_LoginFailed"); }
+            finally
+            {
+                fields.IsEnabled = save.IsEnabled = remove.IsEnabled = true;
+                UpdateEngineFields();
+            }
+        };
+        pixivDisconnect.Click += (_, _) =>
+        {
+            pixivSession = null;
+            status.Text = text.Get("Pixiv_SaveLogout");
+            UpdateEngineFields();
+        };
+
+        void UpdatePixivStatus()
+        {
+            pixivStatus.Text = text.Get(pixivSession is null ? "Pixiv_Guest" : "Pixiv_Connected");
+            pixivLogin.Content = text.Get(pixivSession is null ? "Pixiv_Login" : "Pixiv_SwitchAccount");
+            pixivLogin.IsVisible = App.SignInToPixiv is not null;
+            pixivDisconnect.IsVisible = pixivSession is not null;
+        }
+
         var mobileResult = new TaskCompletionSource<BooruEdit?>();
         void CloseEditor(BooruEdit? result = null)
         {

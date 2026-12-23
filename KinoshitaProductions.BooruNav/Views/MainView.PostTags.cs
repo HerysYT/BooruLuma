@@ -16,6 +16,7 @@ public partial class MainView
     private readonly Dictionary<string, PostTagFilterMode> _postTagChanges = new(StringComparer.OrdinalIgnoreCase);
     private NozomiPost? _postTagTarget;
     private bool _applyingPostTags;
+    private int _relatedTagRequest;
 
     private void OnOpenPostTags(object? sender, RoutedEventArgs e)
     {
@@ -54,7 +55,8 @@ public partial class MainView
 
         var next = tag.Mode switch
         {
-            PostTagFilterMode.Neutral => PostTagFilterMode.Include,
+            PostTagFilterMode.Neutral when tag.CanInclude => PostTagFilterMode.Include,
+            PostTagFilterMode.Neutral => PostTagFilterMode.Block,
             PostTagFilterMode.Include => PostTagFilterMode.Block,
             _ => PostTagFilterMode.Neutral
         };
@@ -65,6 +67,26 @@ public partial class MainView
         foreach (var item in model.SelectedTagItems.Where(item => StringComparer.OrdinalIgnoreCase.Equals(item.Name, tag.Name)))
             item.Mode = next;
         PostTagError.IsVisible = false;
+        if (model.SelectedTagItems.Contains(tag))
+        {
+            if (next == PostTagFilterMode.Include)
+                _ = ShowRelatedTagsAsync(model, post, tag);
+        }
+        else
+            tag.Mode = next;
+    }
+
+    private async Task ShowRelatedTagsAsync(MainViewModel model, NozomiPost post, PostTagViewModel tag)
+    {
+        var request = ++_relatedTagRequest;
+        var found = await model.FindRelatedTagsAsync(post, tag.Name);
+        if (request != _relatedTagRequest || found.Count == 0 || !ReferenceEquals(_postTagTarget, post))
+            return;
+        // Choices from the previous list stay in sight until they are applied.
+        var chosen = (RelatedTags.ItemsSource?.OfType<PostTagViewModel>() ?? []).Where(item => _postTagChanges.ContainsKey(item.Name)).ToArray();
+        RelatedTags.ItemsSource = chosen.Concat(found.Where(item => !chosen.Any(other => other.Name == item.Name))).ToArray();
+        RelatedTagsTitle.Text = string.Format(LocalizationService.Instance.Get("Gallery_RelatedTags"), tag.Label);
+        RelatedTagsPanel.IsVisible = true;
     }
 
     private async void OnApplyPostTags(object? sender, RoutedEventArgs e) => await ApplyAndClosePostTagsAsync();
@@ -125,6 +147,9 @@ public partial class MainView
     {
         _postTagTarget = null;
         _postTagChanges.Clear();
+        ++_relatedTagRequest;
+        RelatedTagsPanel.IsVisible = false;
+        RelatedTags.ItemsSource = null;
         Classes.Remove("post-tags-open");
         PostTagError.IsVisible = false;
     }

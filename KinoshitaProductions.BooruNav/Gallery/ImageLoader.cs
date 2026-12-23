@@ -2,6 +2,7 @@ using System;
 using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
@@ -13,8 +14,12 @@ namespace KinoshitaProductions.BooruNav.Gallery;
 public sealed class ImageLoader(HttpClient client) : IDisposable
 {
     private const int CacheLimit = 12 * 1024 * 1024;
+    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(25);
+    // Thumbnails are small. A connection lost while the phone changes networks must not hold a slot for long.
+    private static readonly TimeSpan ThumbnailStallTimeout = TimeSpan.FromSeconds(10);
     private const int ThumbnailLimit = 2 * 1024 * 1024;
-    private const int PreviewCacheLimit = 8 * 1024 * 1024;
+    private const int PreviewLimit = 16 * 1024 * 1024;
+    private const int PreviewCacheLimit = 32 * 1024 * 1024;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _thumbnailSlots = new(6);
     private readonly SemaphoreSlim _previewSlots = new(2);
@@ -24,7 +29,8 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
     private readonly Dictionary<(Uri Url, bool Thumbnail), Download> _downloads = new();
     private readonly Dictionary<Uri, LinkedListNode<(Uri Url, byte[] Data)>> _cached = new();
     private readonly LinkedList<(Uri Url, byte[] Data)> _recent = new();
-    private (Uri Url, byte[] Data)? _lastPreview;
+    // Recent previews plus the album pages downloaded ahead of the reader, newest first.
+    private readonly LinkedList<(Uri Url, byte[] Data)> _previews = new();
     private int _cacheSize;
     private bool _disposed;
 
@@ -39,13 +45,13 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         return bitmap;
     }
 
-    internal async Task<(Bitmap Bitmap, GifAnimation? Animation)> LoadAnimatedPreviewAsync(Uri url, int width,
+    internal async Task<(Bitmap Bitmap, FrameAnimation? Animation)> LoadAnimatedPreviewAsync(Uri url, int width,
         int height, int decodeSize, CancellationToken token)
     {
         byte[] data = await GetBytesAsync(url, false, token).ConfigureAwait(false);
-        if (GifAnimation.IsGif(data))
+        if (GifAnimation.IsGif(data) || Ugoira.Is(url))
         {
-            var first = await Task.Run(() => OpenAnimation(data, decodeSize), token).ConfigureAwait(false);
+            var first = await Task.Run(() => OpenAnimation(url, data, decodeSize), token).ConfigureAwait(false);
             if (first is { } animated)
             {
                 if (token.IsCancellationRequested)
@@ -65,9 +71,11 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         return (bitmap, null);
     }
 
-    private static (Bitmap Bitmap, GifAnimation Animation)? OpenAnimation(byte[] data, int decodeSize)
+    private static (Bitmap Bitmap, FrameAnimation Animation)? OpenAnimation(Uri url, byte[] data, int decodeSize)
     {
-        if (GifAnimation.TryOpen(data, decodeSize) is not { } animation)
+        FrameAnimation? animation = Ugoira.Is(url) ? new UgoiraAnimation(data, Ugoira.Delays(url), decodeSize)
+            : GifAnimation.TryOpen(data, decodeSize);
+        if (animation is null)
             return null;
         try
         {
@@ -87,22 +95,50 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
 
     private void RememberPreview(Uri url, byte[] data)
     {
-        if (data.Length <= PreviewCacheLimit)
+        if (data.Length <= PreviewLimit)
         {
             lock (_sync)
             {
-                if (!_disposed)
-                    _lastPreview = (url, data);
+                if (_disposed)
+                    return;
+                ForgetPreview(url);
+                _previews.AddFirst((url, data));
+                while (_previews.Sum(preview => (long)preview.Data.Length) > PreviewCacheLimit)
+                    _previews.RemoveLast();
             }
         }
+    }
+
+    // Both helpers run inside _sync.
+    private byte[]? FindPreview(Uri url) => _previews.FirstOrDefault(preview => preview.Url == url).Data;
+
+    private void ForgetPreview(Uri url)
+    {
+        for (var node = _previews.First; node is not null; node = node.Next)
+            if (node.Value.Url == url)
+            {
+                _previews.Remove(node);
+                return;
+            }
     }
 
     internal Stream? TryOpenCachedPreview(Uri url)
     {
         lock (_sync)
-            return _lastPreview is { } preview && preview.Url == url
-                ? new MemoryStream(preview.Data, writable: false)
-                : null;
+            return FindPreview(url) is { } data ? new MemoryStream(data, writable: false) : null;
+    }
+
+    /// <summary>Downloads pages one at a time. Joins the first when it is already loading on screen.</summary>
+    public async Task PrefetchPreviewsAsync(IReadOnlyList<Uri> pages, CancellationToken token)
+    {
+        foreach (var page in pages)
+        {
+            try { RememberPreview(page, await GetBytesAsync(page, false, token).ConfigureAwait(false)); }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                // Optional work. The page itself retries and reports when the reader gets there.
+            }
+        }
     }
 
     public async Task<Bitmap?> LoadCachedThumbnailAsync(Uri url, CancellationToken cancellationToken)
@@ -145,8 +181,8 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (!thumbnail && _lastPreview is { } preview && preview.Url == url)
-                return preview.Data;
+            if (!thumbnail && FindPreview(url) is { } preview)
+                return preview;
             if (TryGet(url) is { } cached)
                 return cached;
             if (!_downloads.TryGetValue(key, out download!))
@@ -190,8 +226,9 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         {
             await slots.WaitAsync(download.Cancellation.Token).ConfigureAwait(false);
             acquired = true;
-            download.Cancellation.CancelAfter(TimeSpan.FromSeconds(25));
-            byte[] data = await DownloadAsync(url, download.Limit, download.Cancellation.Token).ConfigureAwait(false);
+            var stall = key.Thumbnail ? ThumbnailStallTimeout : StallTimeout;
+            download.Cancellation.CancelAfter(stall);
+            byte[] data = await DownloadAsync(url, download.Limit, download.Cancellation, stall).ConfigureAwait(false);
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -234,6 +271,7 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         {
             lock (_sync)
             {
+                ForgetPreview(url);
                 if (_cached.TryGetValue(url, out var node) && ReferenceEquals(node.Value.Data, data))
                 {
                     _cached.Remove(url);
@@ -266,8 +304,9 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         return bitmap;
     }
 
-    private async Task<byte[]> DownloadAsync(Uri url, int limit, CancellationToken token)
+    private async Task<byte[]> DownloadAsync(Uri url, int limit, CancellationTokenSource stall, TimeSpan timeout)
     {
+        var token = stall.Token;
         for (int attempt = 0; ; attempt++)
         {
             try
@@ -289,7 +328,7 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
                 response.EnsureSuccessStatusCode();
                 if (response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null)
                     throw new InvalidDataException("Image request received only part of the file.");
-                return await ReadImageAsync(response.Content, limit, token).ConfigureAwait(false);
+                return await ReadImageAsync(response.Content, limit, stall, timeout).ConfigureAwait(false);
             }
             catch (HttpRequestException error) when (attempt < 2 && error.StatusCode is null)
             {
@@ -302,8 +341,10 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         }
     }
 
-    private static async Task<byte[]> ReadImageAsync(HttpContent content, int limit, CancellationToken token)
+    private static async Task<byte[]> ReadImageAsync(HttpContent content, int limit, CancellationTokenSource stall,
+        TimeSpan timeout)
     {
+        var token = stall.Token;
         var length = content.Headers.ContentLength;
         if (length > limit)
             throw new InvalidDataException("Image exceeds the download limit.");
@@ -318,6 +359,8 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
                 if (copy.Length + read > limit)
                     throw new InvalidDataException("Image exceeds the download limit.");
                 copy.Write(buffer, 0, read);
+                // A large image on a slow phone connection is fine while bytes keep arriving.
+                stall.CancelAfter(timeout);
             }
             if (length.HasValue && copy.Length != length.Value)
                 throw new HttpRequestException("Image download ended before its declared length.");
@@ -365,7 +408,7 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
             _disposed = true;
             _cached.Clear();
             _recent.Clear();
-            _lastPreview = null;
+            _previews.Clear();
             _cacheSize = 0;
         }
         _shutdown.Cancel();

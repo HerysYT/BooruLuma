@@ -71,7 +71,23 @@ public sealed class RemoteBooruClientTests
     }
 
     [Fact]
-    public async Task Video_preview_uses_the_largest_provided_compatible_video_and_keeps_the_original()
+    public async Task E621_videos_offer_the_smaller_copy_published_by_the_site()
+    {
+        using var handler = new FixtureHandler("""
+            {"posts":[{"id":42,"rating":"s","files":{"meta":{"ext":"webm"},
+              "original":{"url":"https://static1.e621.net/data/clip.webm","width":1920,"height":1080},
+              "video":{"variants":{"mp4":{"width":1920,"height":1080,"url":"https://static1.e621.net/data/sample/clip_alt.mp4"}},
+                "samples":{"480p":{"width":854,"height":480,"url":"https://static1.e621.net/data/sample/clip_480p.mp4"},
+                  "720p":{"width":1280,"height":720,"url":"https://static1.e621.net/data/sample/clip_720p.mp4"}}}}}]}
+            """);
+        using var http = new HttpClient(handler);
+        var media = (await new RemoteBooruClient(http).SearchAsync(BooruSite.E621, "", 0, 30, Token)).Posts.Single().MediaItems.Single();
+        media.VideoPreview.ShouldNotBeNull().Url.AbsolutePath.ShouldBe("/data/sample/clip_720p.mp4");
+        media.MediaUrl.AbsolutePath.ShouldBe("/data/clip.webm");
+    }
+
+    [Fact]
+    public async Task Video_preview_starts_with_the_light_copy_and_keeps_the_original()
     {
         using var handler = new FixtureHandler("""
             [{"id":42,"file_url":"/clip-uhd.webm","image_width":3840,"image_height":2160,
@@ -89,9 +105,9 @@ public sealed class RemoteBooruClientTests
 
         media.IsVideo.ShouldBeTrue();
         media.MediaUrl.AbsolutePath.ShouldBe("/clip-uhd.webm");
-        media.VideoPreview.ShouldNotBeNull().Url.AbsolutePath.ShouldBe("/clip-fhd.mp4");
-        media.VideoPreview!.Width.ShouldBe(1920);
-        media.VideoPreview.Height.ShouldBe(1080);
+        media.VideoPreview.ShouldNotBeNull().Url.AbsolutePath.ShouldBe("/clip-hd.webm");
+        media.VideoPreview!.Width.ShouldBe(1280);
+        media.VideoPreview.Height.ShouldBe(720);
     }
 
     [Theory]
@@ -453,6 +469,50 @@ public sealed class RemoteBooruClientTests
         var client = new RemoteBooruClient(http);
         await Should.ThrowAsync<BooruAuthenticationException>(() => client.SearchAsync(BooruSite.Rule34, "", 0, 20, Token));
         handler.Count.ShouldBe(0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Gelbooru_continues_past_its_depth_limit_without_gaps(bool reopenedInTheMiddle)
+    {
+        using var http = new HttpClient(new DepthHandler(posts: 2500));
+        var client = new RemoteBooruClient(http);
+        var ids = new List<uint>();
+        var first = reopenedInTheMiddle ? 70 : 0;
+        for (var page = first; page < 200; page++)
+        {
+            var result = await client.SearchAsync(BooruSite.Gelbooru, "1girl", page, 30, Token);
+            ids.AddRange(result.Posts.Select(post => post.Id));
+            result.TotalCount.ShouldBe(2500);
+            if (!result.HasMore) break;
+        }
+        ids.ShouldBe(Enumerable.Range(1, 2500 - first * 30).Reverse().Select(id => (uint)id));
+    }
+
+    [Fact]
+    public async Task A_sorted_search_ends_at_the_depth_limit()
+    {
+        using var http = new HttpClient(new DepthHandler(posts: 2500));
+        var result = await new RemoteBooruClient(http).SearchAsync(BooruSite.Gelbooru, "1girl sort:score", 40, 30, Token);
+        result.Posts.ShouldBeEmpty();
+        result.HasMore.ShouldBeFalse();
+    }
+
+    /// <summary>Gelbooru as it answers searches: the newest first, and nothing past offset 1,000.</summary>
+    private sealed class DepthHandler(int posts) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var fields = request.RequestUri!.Query.TrimStart('?').Split('&').Select(part => part.Split('=')).ToDictionary(part => part[0], part => Uri.UnescapeDataString(part[1]));
+            int limit = int.Parse(fields["limit"]), offset = int.Parse(fields["pid"]) * limit;
+            var below = fields["tags"].Split(' ').FirstOrDefault(tag => tag.StartsWith("id:<", StringComparison.Ordinal));
+            var found = below is null ? posts : Math.Min(posts, int.Parse(below[4..]) - 1);
+            var rows = Enumerable.Range(1, found).Reverse().Skip(offset).Take(limit).Select(id => $$"""{"id":{{id}},"file_url":"https://img.gelbooru.com/{{id}}.jpg"}""");
+            var body = offset > 1000 ? "Too deep! Pull it back some."
+                : $$"""{"@attributes":{"limit":{{limit}},"offset":{{offset}},"count":{{found}}},"post":[{{string.Join(',', rows)}}]}""";
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") });
+        }
     }
 
     private sealed class FixtureHandler(string body, string contentType = "application/json") : HttpMessageHandler

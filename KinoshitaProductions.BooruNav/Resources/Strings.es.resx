@@ -103,7 +103,8 @@
   <data name="Gallery_ClearSearch" xml:space="preserve"><value>Borrar etiquetas</value></data>
   <data name="Gallery_ClearSearchShortcut" xml:space="preserve"><value>Borrar etiquetas (Ctrl+Z para deshacer)</value></data>
   <data name="Gallery_TagCategoryArtist" xml:space="preserve"><value>Artista</value></data>
-  <data name="Gallery_TagCategoryMetadata" xml:space="preserve"><value>Metadatos</value></data>
+  <data name="Gallery_TagCategoryMetadata" xml:space="preserve"><value>Medios y formato</value></data>
+  <data name="Pixiv_PostNeedsLogin" xml:space="preserve"><value>Pixiv solo muestra esta imagen a cuentas conectadas. Inicia sesión (de nuevo) y comprueba que tu cuenta permite este contenido.</value></data>
   <data name="Gallery_TagCategoryCopyright" xml:space="preserve"><value>Obra</value></data>
   <data name="Gallery_TagCategoryCharacter" xml:space="preserve"><value>Personaje</value></data>
   <data name="Gallery_TagCategoryGeneral" xml:space="preserve"><value>General</value></data>
@@ -134,8 +135,12 @@
   <data name="Mobile_PreviousMedia" xml:space="preserve"><value>Archivo anterior de esta publicación</value></data>
   <data name="Mobile_NextMedia" xml:space="preserve"><value>Archivo siguiente de esta publicación</value></data>
   <data name="Gallery_LoadingPosts" xml:space="preserve"><value>Cargando publicaciones…</value></data>
+  <data name="Gallery_Reconnecting" xml:space="preserve"><value>El sitio no respondió. Intentando de nuevo…</value></data>
   <data name="Gallery_LoadingImage" xml:space="preserve"><value>Cargando imagen…</value></data>
   <data name="Gallery_ImageUnavailable" xml:space="preserve"><value>Imagen no disponible</value></data>
+  <data name="Gallery_Searching" xml:space="preserve"><value>Buscando… {0} publicaciones revisadas hasta ahora.</value></data>
+  <data name="Gallery_Corrected" xml:space="preserve"><value>No hay resultados para “{0}”. Mostrando “{1}”.</value></data>
+  <data name="Gallery_TooManyTags" xml:space="preserve"><value>Este sitio limita cuántas etiquetas puede usar una búsqueda sin cuenta de pago. Quita una e inténtalo de nuevo.</value></data>
   <data name="Gallery_Empty" xml:space="preserve"><value>No se encontraron publicaciones.</value></data>
   <data name="Gallery_NoPostsOnPage" xml:space="preserve"><value>No hay resultados en la última página.</value></data>
   <data name="Gallery_Aspect" xml:space="preserve"><value>Proporción</value></data>
@@ -156,6 +161,7 @@
   <data name="Gallery_Video" xml:space="preserve"><value>Vídeo</value></data>
   <data name="Gallery_PlayVideo" xml:space="preserve"><value>Reproducir vídeo</value></data>
   <data name="Gallery_OpenImage" xml:space="preserve"><value>Ver imagen</value></data>
+  <data name="Gallery_ViewOriginal" xml:space="preserve"><value>Ver original</value></data>
   <data name="Gallery_OpenPost" xml:space="preserve"><value>Abrir en el sitio</value></data>
   <data name="Booru_Select" xml:space="preserve"><value>Elegir booru</value></data>
   <data name="Booru_Add" xml:space="preserve"><value>Agregar booru</value></data>
@@ -337,7 +343,21 @@
   <data name="DownloadHistory_Summary" xml:space="preserve"><value>{0} guardados · {1} omitidos · {2} fallidos</value></data>
   <data name="Booru_NozomiContentNotice" xml:space="preserve"><value>Nozomi puede mostrar contenido para adultos. Este sitio carece de filtro por clasificación.</value></data>
   <data name="Booru_HitomiContentNotice" xml:space="preserve"><value>Hitomi puede mostrar contenido para adultos. Este sitio carece de filtro por clasificación. Selecciona una portada para abrir las páginas del álbum.</value></data>
-  <data name="Booru_PixivNotice" xml:space="preserve"><value>Busca obras públicas para todas las edades por etiqueta o pega el enlace de la obra. Toca la portada para abrir sus páginas.</value></data>
+  <data name="Booru_PixivNotice" xml:space="preserve"><value>Busca por etiqueta o pega el enlace de una obra. Al iniciar sesión puedes ver las clasificaciones permitidas en los ajustes de visualización de tu cuenta Pixiv.</value></data>
+  <data name="Pixiv_Account" xml:space="preserve"><value>Cuenta de Pixiv</value></data>
+  <data name="Pixiv_Guest" xml:space="preserve"><value>Navegando como invitado.</value></data>
+  <data name="Pixiv_Connected" xml:space="preserve"><value>Sesión de Pixiv guardada.</value></data>
+  <data name="Pixiv_Login" xml:space="preserve"><value>Iniciar sesión en Pixiv</value></data>
+  <data name="Pixiv_SwitchAccount" xml:space="preserve"><value>Cambiar de cuenta</value></data>
+  <data name="Pixiv_Disconnect" xml:space="preserve"><value>Desconectar</value></data>
+  <data name="Pixiv_Connect" xml:space="preserve"><value>Conectar</value></data>
+  <data name="Pixiv_LoginHint" xml:space="preserve"><value>Inicia sesión con tu cuenta de Pixiv en la página oficial. Después, selecciona Conectar.</value></data>
+  <data name="Pixiv_LoginRequired" xml:space="preserve"><value>Inicia sesión en la página oficial de Pixiv y vuelve a intentar conectar.</value></data>
+  <data name="Pixiv_LoginFailed" xml:space="preserve"><value>No se pudo conectar a Pixiv. Inténtalo de nuevo.</value></data>
+  <data name="Pixiv_WebViewUnavailable" xml:space="preserve"><value>No se pudo abrir la ventana de inicio de sesión de Pixiv.</value></data>
+  <data name="Pixiv_CheckingLogin" xml:space="preserve"><value>Comprobando la sesión de Pixiv…</value></data>
+  <data name="Pixiv_SaveLogin" xml:space="preserve"><value>Guarda los cambios para usar esta cuenta en la galería.</value></data>
+  <data name="Pixiv_SaveLogout" xml:space="preserve"><value>Guarda los cambios para navegar como invitado.</value></data>
   <data name="Booru_NhentaiContentNotice" xml:space="preserve"><value>nhentai.net puede mostrar contenido para adultos. El filtro por clasificación no está disponible en esta app. Selecciona una portada para abrir las páginas del álbum. Puedes introducir una clave de API opcional en Credenciales de la API.</value></data>
   <data name="Album_Loading" xml:space="preserve"><value>Cargando páginas del álbum…</value></data>
   <data name="Album_LoadFailed" xml:space="preserve"><value>No se pudieron cargar las páginas del álbum. Inténtalo de nuevo.</value></data>
@@ -369,4 +389,15 @@
 <data name="DownloadHistory_Files" xml:space="preserve"><value>Archivos guardados</value></data>
 <data name="DownloadHistory_Skipped" xml:space="preserve"><value>Ya descargado</value></data>
 <data name="DownloadHistory_Recovered" xml:space="preserve"><value>No se pudo leer parte del historial anterior. Se guardó una copia y se pueden registrar nuevas descargas.</value></data>
+  <data name="Gallery_SimilarTags" xml:space="preserve"><value>No se encontraron publicaciones. Etiquetas parecidas: {0}</value></data>
+  <data name="Pixiv_ArtistUnavailable" xml:space="preserve"><value>La cuenta de este artista ya no está disponible en Pixiv.</value></data>
+  <data name="DownloadHistory_FileMissing" xml:space="preserve"><value>No se encontró el archivo en la carpeta de descargas actual.</value></data>
+  <data name="DownloadHistory_OpenFailed" xml:space="preserve"><value>Ninguna aplicación pudo abrir este archivo.</value></data>
+  <data name="DownloadHistory_Open" xml:space="preserve"><value>Abrir {0}</value></data>
+  <data name="DownloadHistory_Short" xml:space="preserve"><value>Descargas</value></data>
+  <data name="Gallery_Order" xml:space="preserve"><value>Orden</value></data>
+  <data name="Gallery_PopularFirst" xml:space="preserve"><value>Más populares primero</value></data>
+  <data name="Gallery_PopularOnly" xml:space="preserve"><value>Solo obras populares</value></data>
+  <data name="Gallery_RelatedTags" xml:space="preserve"><value>Combina con {0}</value></data>
+  <data name="Gallery_TooManyTagsPopular" xml:space="preserve"><value>Este sitio cuenta el orden por popularidad como una etiqueta y limita las etiquetas de la búsqueda gratuita. Quita una etiqueta o desactiva Más populares primero.</value></data>
 </root>

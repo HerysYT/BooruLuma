@@ -39,8 +39,21 @@ public sealed class E621BooruTests
         post.Rating.ShouldBe(ContentRating.Safe);
         page.HasMore.ShouldBeTrue();
         page.NextOffset.ShouldBe(1);
-        fixture.Requests.Single().Url.ShouldBe("https://e621.net/posts.json?limit=1&page=1&tags=landscape");
+        fixture.Requests.Single().Url.ShouldBe("https://e621.net/posts.json?mode=extended&limit=1&page=1&tags=landscape");
         fixture.Requests.Single().UserAgent.ShouldContain("BooruLuma/1.0");
+    }
+
+    [Fact]
+    public async Task Tags_sent_as_a_plain_list_still_reach_the_post()
+    {
+        const string post = """
+            {"id":44,"rating":"s","file":{"url":"https://static1.e621.net/data/fixture.png","ext":"png"},
+             "preview":{"url":"https://static1.e621.net/data/preview/fixture.jpg"},"tags":["fixture_artist","canine"]}
+            """;
+        using var fixture = new ApiFixture("[" + post + "]");
+        using var http = new HttpClient(fixture);
+        (await new RemoteBooruClient(http).SearchAsync(BooruSite.E621, "", 0, 1, Token)).Posts.Single().Tags
+            .ShouldBe(["fixture_artist", "canine"]);
     }
 
     [Fact]
@@ -57,7 +70,7 @@ public sealed class E621BooruTests
         result.IsVideo.ShouldBeTrue();
         result.PreviewUrl.ShouldBe(result.ThumbnailUrl);
         result.Rating.ShouldBe(ContentRating.Questionable);
-        fixture.Requests.Single().Url.ShouldBe("https://e621.net/posts/43.json");
+        fixture.Requests.Single().Url.ShouldBe("https://e621.net/posts/43.json?mode=extended");
     }
 
     [Fact]

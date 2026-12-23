@@ -12,6 +12,7 @@
     <ApplicationIcon>..\KinoshitaProductions.BooruNav\Assets\BooruChan.ico</ApplicationIcon>
     <AssemblyTitle>BooruLuma</AssemblyTitle>
     <Product>BooruLuma</Product>
+    <Version>1.0.44</Version>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(RuntimeIdentifier)' == 'win-x64'">
@@ -23,6 +24,7 @@
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="LibVLCSharp" />
+    <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="VideoLAN.LibVLC.Windows" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win-'))" />
     <PackageReference Include="AvaloniaUI.DiagnosticsSupport" >
       <IncludeAssets Condition="'$(Configuration)' != 'Debug'">None</IncludeAssets>
@@ -34,4 +36,11 @@
     <ProjectReference Include="..\KinoshitaProductions.BooruNav\KinoshitaProductions.BooruNav.csproj" />
     <None Update="Licenses\**" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- Avalonia hosts the Core controller directly and does not reference WPF or WinForms. -->
+  <Target Name="RemoveUnusedWebViewFrameworks" BeforeTargets="ResolveAssemblyReferences">
+    <ItemGroup>
+      <Reference Remove="@(Reference)" Condition="'%(Filename)' == 'Microsoft.Web.WebView2.Wpf' Or '%(Filename)' == 'Microsoft.Web.WebView2.WinForms'" />
+    </ItemGroup>
+  </Target>
 </Project>

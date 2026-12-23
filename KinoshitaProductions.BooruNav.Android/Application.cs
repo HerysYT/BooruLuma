@@ -1,6 +1,10 @@
 ﻿using Android.App;
+using Android.Content;
+using Android.Graphics;
+using Android.Media;
 using Android.Runtime;
 using System;
+using System.IO;
 using System.Linq;
 using Android.Provider;
 using Avalonia;
@@ -22,6 +26,9 @@ namespace KinoshitaProductions.BooruNav.Android
             App.BooruKeyProtector = new AndroidBooruKeyProtector();
             App.HasDownloadFolderGrant = HasDownloadFolderGrant;
             App.DownloadDocumentExists = DownloadDocumentExists;
+            App.OpenDocument = OpenDocument;
+            App.ReadVideoThumbnail = ReadVideoThumbnail;
+            App.SignInToPixiv = _ => MainActivity.SignInToPixivAsync();
             VideoPlayback.CreateSession = () => new AndroidVideoPlaybackSession();
             return base.CustomizeAppBuilder(builder)
             .WithInterFont();
@@ -32,6 +39,35 @@ namespace KinoshitaProductions.BooruNav.Android
             using var uri = global::Android.Net.Uri.Parse(address.OriginalString);
             return uri is not null && ContentResolver?.PersistedUriPermissions?.Any(grant =>
                 grant.IsReadPermission && grant.IsWritePermission && uri.Equals(grant.Uri)) == true;
+        }
+
+        // The other app only finds out how to open the document when it receives its type and the right to read it.
+        private bool OpenDocument(Uri address)
+        {
+            using var uri = global::Android.Net.Uri.Parse(address.OriginalString)!;
+            using var intent = new Intent(Intent.ActionView);
+            intent.SetDataAndType(uri, ContentResolver?.GetType(uri) ?? "*/*");
+            intent.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
+            try
+            {
+                StartActivity(intent);
+                return true;
+            }
+            catch (ActivityNotFoundException) { return false; }
+        }
+
+        private System.IO.Stream ReadVideoThumbnail(Uri address)
+        {
+            using var retriever = new MediaMetadataRetriever();
+            using var uri = global::Android.Net.Uri.Parse(address.OriginalString)!;
+            retriever.SetDataSource(this, uri);
+            using var frame = (OperatingSystem.IsAndroidVersionAtLeast(27)
+                ? retriever.GetScaledFrameAtTime(-1, Option.ClosestSync, 256, 256) : retriever.GetFrameAtTime(-1)) ??
+                throw new InvalidDataException("The video has no readable frame.");
+            var picture = new MemoryStream();
+            frame.Compress(Bitmap.CompressFormat.Jpeg!, 80, picture);
+            picture.Position = 0;
+            return picture;
         }
 
         private bool? DownloadDocumentExists(Uri address, string name)

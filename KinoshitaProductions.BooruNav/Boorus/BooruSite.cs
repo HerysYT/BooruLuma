@@ -11,6 +11,7 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
     public string Id => BaseUri.AbsoluteUri;
     public ContentRating Rating { get; init; } = ContentRating.All;
     public ContentRatingFilter? VisibleRatings { get; init; }
+    internal string? PixivSessionToken { get; init; }
     public override string ToString() => Name;
 
     public static BooruSite Safebooru { get; } = new("Safebooru", new Uri("https://safebooru.org/"), BooruEngine.Dapi);
@@ -30,8 +31,15 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
     public static BooruSite Konachan { get; } = new("Konachan.com", new Uri("https://konachan.com/"), BooruEngine.Moebooru)
         { VisibleRatings = ContentRatingFilter.Safe };
     public static BooruSite KonachanSafe { get; } = new("Konachan.net", new Uri("https://konachan.net/"), BooruEngine.Moebooru);
+    public static BooruSite Tbib { get; } = new("TBIB", new Uri("https://tbib.org/"), BooruEngine.Dapi)
+        { VisibleRatings = ContentRatingFilter.Safe };
+    public static BooruSite Xbooru { get; } = new("Xbooru", new Uri("https://xbooru.com/"), BooruEngine.Dapi)
+        { VisibleRatings = ContentRatingFilter.Safe };
+    public static BooruSite AiBooru { get; } = new("AIBooru", new Uri("https://aibooru.online/"), BooruEngine.Danbooru)
+        { VisibleRatings = ContentRatingFilter.Safe };
+    public static BooruSite Sakugabooru { get; } = new("Sakugabooru", new Uri("https://www.sakugabooru.com/"), BooruEngine.Moebooru);
     public static IReadOnlyList<BooruSite> Optional { get; } = Array.AsReadOnly(new[]
-        { Danbooru, E926, KonachanSafe, Pixiv, E621, Rule34, Yandere, Konachan, Nozomi, Hitomi, Nhentai });
+        { Danbooru, E926, KonachanSafe, Pixiv, E621, Rule34, Yandere, Konachan, Tbib, Xbooru, AiBooru, Sakugabooru, Nozomi, Hitomi, Nhentai });
     public static IReadOnlyList<BooruSite> Defaults { get; } = Array.AsReadOnly(new[] { Safebooru, Gelbooru });
 
     public static bool IsDefault(string id) => Defaults.Any(site => site.Id == id);
@@ -58,6 +66,10 @@ public sealed record BooruSite(string Name, Uri BaseUri, BooruEngine Engine, str
             "yande.re" or "www.yande.re" => Yandere,
             "konachan.com" or "www.konachan.com" => Konachan,
             "konachan.net" or "www.konachan.net" => KonachanSafe,
+            "tbib.org" or "www.tbib.org" => Tbib,
+            "xbooru.com" or "www.xbooru.com" => Xbooru,
+            "aibooru.online" => AiBooru,
+            "sakugabooru.com" or "www.sakugabooru.com" => Sakugabooru,
             _ => null
         };
     }

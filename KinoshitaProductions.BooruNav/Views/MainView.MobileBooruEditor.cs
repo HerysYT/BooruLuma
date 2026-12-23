@@ -9,7 +9,7 @@ namespace KinoshitaProductions.BooruNav.Views;
 
 public partial class MainView
 {
-    private bool _mobileBooruEditorOpen;
+    private TaskCompletionSource<BooruEdit?>? _mobileBooruEditor;
 
     private async Task<BooruEdit?> ShowMobileBooruEditorAsync(
         Grid editor, TaskCompletionSource<BooruEdit?> result, CancellationTokenSource lifetime)
@@ -17,9 +17,14 @@ public partial class MainView
         if (Content is not Control gallery)
             return null;
 
-        _mobileBooruEditorOpen = true;
+        _mobileBooruEditor = result;
         var galleryWasEnabled = gallery.IsEnabled;
-        var overlay = new Grid { Background = Brush.Parse("#20202C"), Children = { editor } };
+        // The editor is dark by design; without this, a phone in light mode draws dark text on it.
+        var overlay = new ThemeVariantScope
+        {
+            RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark,
+            Child = new Grid { Background = Brush.Parse("#20202C"), Children = { editor } }
+        };
         editor.Margin = new Thickness(12);
         Content = null;
         var container = new Grid { Children = { gallery, overlay } };
@@ -50,7 +55,7 @@ public partial class MainView
             container.Children.Clear();
             gallery.IsEnabled = galleryWasEnabled;
             Content = gallery;
-            _mobileBooruEditorOpen = false;
+            _mobileBooruEditor = null;
         }
     }
 }

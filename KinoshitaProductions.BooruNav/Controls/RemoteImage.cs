@@ -1,5 +1,9 @@
 using System;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
@@ -12,6 +16,7 @@ using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
 using KinoshitaProductions.BooruNav.Gallery;
 using KinoshitaProductions.BooruNav.Localization;
+using KinoshitaProductions.BooruNav.Media;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace KinoshitaProductions.BooruNav.Controls;
@@ -41,6 +46,12 @@ public sealed class RemoteImage : Panel
         MinWidth = 48
     };
 
+    // Shown over a lighter picture while the sharper one is on its way.
+    private ProgressBar? _progress;
+
+    // A weak connection or a busy site recovers by itself, so the image keeps trying while it is on screen.
+    // After the last delay the button appears too, for whoever does not want to wait for the next attempt.
+    internal static TimeSpan[] RetryDelays { get; set; } = [.. new[] { 1, 2, 4, 8, 15 }.Select(seconds => TimeSpan.FromSeconds(seconds))];
     private readonly ImageLoader? _loader;
     private CancellationTokenSource? _load;
     private ImageRequest? _request;
@@ -74,6 +85,67 @@ public sealed class RemoteImage : Panel
     public int DecodeSize { get; set; } = 400;
     public bool IsThumbnail { get; set; }
 
+    private const double MaximumZoom = 8;
+    private double _zoom = 1;
+    private Vector _offset;
+
+    public bool CanZoom => IsVisible && _image.Source is not null;
+    public bool IsZoomed => _zoom > 1 && IsVisible;
+
+    /// <summary>Multiplies the zoom and keeps the given point of the image under the finger or cursor.</summary>
+    public void ZoomAt(Point point, double factor)
+    {
+        if (!CanZoom || !double.IsFinite(factor))
+            return;
+        var zoom = Math.Clamp(_zoom * factor, 1, MaximumZoom);
+        var fromCenter = point - Bounds.WithX(0).WithY(0).Center;
+        _offset = fromCenter - (fromCenter - _offset) * (zoom / _zoom);
+        _zoom = zoom;
+        ApplyZoom();
+    }
+
+    public void MoveBy(Vector distance)
+    {
+        _offset += distance;
+        ApplyZoom();
+    }
+
+    /// <summary>A double tap enlarges that point, or returns to the whole image.</summary>
+    public void ToggleZoom(Point point)
+    {
+        if (IsZoomed) ResetZoom();
+        else ZoomAt(point, 2.5);
+    }
+
+    private void ResetZoom()
+    {
+        _zoom = 1;
+        ApplyZoom();
+    }
+
+    private void ApplyZoom()
+    {
+        if (_zoom <= 1 || _image.Source is not { Size: { Width: > 0, Height: > 0 } size })
+        {
+            _zoom = 1;
+            _offset = default;
+            _image.RenderTransform = null;
+            return;
+        }
+        // Never lets an edge of the image come away from the screen, or a side that fits leave the center.
+        var shown = size * Math.Min(Bounds.Width / size.Width, Bounds.Height / size.Height) * _zoom;
+        double freeX = Math.Max(0, (shown.Width - Bounds.Width) / 2), freeY = Math.Max(0, (shown.Height - Bounds.Height) / 2);
+        _offset = new Vector(Math.Clamp(_offset.X, -freeX, freeX), Math.Clamp(_offset.Y, -freeY, freeY));
+        _image.RenderTransform = new MatrixTransform(Matrix.CreateScale(_zoom, _zoom) * Matrix.CreateTranslation(_offset));
+    }
+
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        if (IsZoomed)
+            ApplyZoom();
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
@@ -100,7 +172,10 @@ public sealed class RemoteImage : Panel
         if (!this.IsAttachedToVisualTree() || !force && Request == _request)
             return;
 
-        Reset();
+        // The original replaces its own preview without a blank screen in between.
+        var keepImage = Request is { IsOriginal: true } original && original.Fallback == _request?.Url ||
+            Request?.Replaces is { } cover && cover == _request?.Url;
+        Reset(keepImage);
         if (Request is not { } request)
             return;
 
@@ -110,7 +185,8 @@ public sealed class RemoteImage : Panel
         _request = request;
         var load = new CancellationTokenSource();
         _load = load;
-        _status.Text = IsThumbnail ? null : LocalizationService.Instance.Get("Gallery_LoadingImage");
+        ShowProgress(_image.Source is not null);
+        _status.Text = IsThumbnail || _image.Source is not null ? null : LocalizationService.Instance.Get("Gallery_LoadingImage");
         _ = LoadAsync(loader, request, load);
     }
 
@@ -119,17 +195,24 @@ public sealed class RemoteImage : Panel
         var token = load.Token;
         try
         {
-            var pending = LoadPrimaryAsync(loader, request, token);
+            var pending = KeepTryingAsync(() => LoadOnceAsync(loader, request, token), load, OtherPicture(request));
             if (!IsThumbnail && !pending.IsCompletedSuccessfully && request.Fallback is { } preview && preview != request.Url)
             {
                 try
                 {
-                    if (await loader.LoadCachedThumbnailAsync(preview, token) is { } placeholder)
+                    // An animation is a large file, so its still picture is worth its own download.
+                    if (await (Ugoira.Is(request.Url) && !Ugoira.Is(preview)
+                        ? loader.LoadAsync(preview, 0, 0, DecodeSize, true, token)!
+                        : loader.LoadCachedThumbnailAsync(preview, token)) is { } placeholder)
                     {
                         if (pending.IsCompletedSuccessfully)
                             placeholder.Dispose();
                         else
+                        {
                             Display(placeholder, load, token);
+                            if (ReferenceEquals(_load, load))
+                                ShowProgress(true);
+                        }
                     }
                 }
                 catch (Exception error)
@@ -139,7 +222,7 @@ public sealed class RemoteImage : Panel
                 }
             }
 
-            (Bitmap Bitmap, GifAnimation? Animation) result;
+            (Bitmap Bitmap, FrameAnimation? Animation) result;
             try
             {
                 result = await pending;
@@ -147,8 +230,11 @@ public sealed class RemoteImage : Panel
             catch (Exception) when (!token.IsCancellationRequested && request.Fallback is { } fallback && fallback != request.Url)
             {
                 if (ReferenceEquals(_load, load) && _image.Source is not null)
+                {
+                    _retry.IsVisible = request.IsOriginal || request.Replaces is not null;
                     return;
-                result = (await loader.LoadAsync(fallback, 0, 0, DecodeSize, true, token), null);
+                }
+                result = await KeepTryingAsync(async () => ((await loader.LoadAsync(fallback, 0, 0, DecodeSize, true, token)), (FrameAnimation?)null), load);
             }
 
             using var animation = result.Animation;
@@ -179,17 +265,56 @@ public sealed class RemoteImage : Panel
         finally
         {
             if (ReferenceEquals(_load, load))
+            {
                 _load = null;
+                ShowProgress(false);
+            }
             load.Dispose();
         }
     }
 
-    private async Task<(Bitmap Bitmap, GifAnimation? Animation)> LoadPrimaryAsync(ImageLoader loader,
+    private Uri? OtherPicture(ImageRequest request) =>
+        IsThumbnail || request.Fallback == request.Url ? null : request.Fallback;
+
+    private async Task<(Bitmap Bitmap, FrameAnimation? Animation)> KeepTryingAsync(
+        Func<Task<(Bitmap, FrameAnimation?)>> attempt, CancellationTokenSource load, Uri? otherPicture = null)
+    {
+        var token = load.Token;
+        for (var round = 0; ; round++)
+        {
+            try { return await attempt(); }
+            // An empty screen eventually accepts the other picture of the post instead of waiting for this one.
+            catch (Exception error) when (!token.IsCancellationRequested && !IsPermanent(error) &&
+                (round < RetryDelays.Length || otherPicture is null || _image.Source is not null)) { }
+            if (ReferenceEquals(_load, load))
+            {
+                ShowProgress(true);
+                _retry.IsVisible = round >= RetryDelays.Length;
+            }
+            await Task.Delay(RetryDelays[Math.Min(round, RetryDelays.Length - 1)], token);
+        }
+    }
+
+    // Trying again cannot help when the file does not exist or is larger than the app accepts.
+    private static bool IsPermanent(Exception error) => error is InvalidDataException or
+        HttpRequestException { StatusCode: HttpStatusCode.NotFound or HttpStatusCode.Gone };
+
+    private async Task<(Bitmap Bitmap, FrameAnimation? Animation)> LoadOnceAsync(ImageLoader loader,
         ImageRequest request, CancellationToken token)
     {
         if (!IsThumbnail && request.AnimateGif)
-            return await loader.LoadAnimatedPreviewAsync(request.Url, request.Width, request.Height, DecodeSize, token);
-        return (await loader.LoadAsync(request.Url, request.Width, request.Height, DecodeSize, IsThumbnail, token), null);
+            return await loader.LoadAnimatedPreviewAsync(request.Url, request.Width, request.Height,
+                request.IsOriginal ? OriginalDecodeSize(request) : DecodeSize, token);
+        return (await loader.LoadAsync(request.Url, request.Width, request.Height,
+            request.IsOriginal ? OriginalDecodeSize(request) : DecodeSize, IsThumbnail, token), null);
+    }
+
+    // Full detail for zooming, within about 64 MB of memory. Long comic strips keep their width.
+    private static int OriginalDecodeSize(ImageRequest request)
+    {
+        const double pixels = 4096d * 4096;
+        double longest = Math.Max(request.Width, request.Height), area = (double)request.Width * request.Height;
+        return area <= 0 ? 4096 : (int)Math.Min(16384, longest * Math.Min(1, Math.Sqrt(pixels / area)));
     }
 
     private void Display(Bitmap bitmap, CancellationTokenSource load, CancellationToken token)
@@ -205,18 +330,40 @@ public sealed class RemoteImage : Panel
         _image.Source = bitmap;
         _status.Text = null;
         _retry.IsVisible = false;
+        ShowProgress(false);
         previous?.Dispose();
     }
 
-    private void Reset()
+    private void ShowProgress(bool visible)
+    {
+        if (_progress is null)
+        {
+            if (!visible)
+                return;
+            _progress = new ProgressBar
+            {
+                Height = 3, MinHeight = 3, VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false,
+                Foreground = new SolidColorBrush(Color.Parse("#DFACF8"))
+            };
+            Children.Add(_progress);
+        }
+        _progress.IsVisible = _progress.IsIndeterminate = visible;
+    }
+
+    private void Reset(bool keepImage = false)
     {
         var load = _load;
         _load = null;
         _request = null;
         load?.Cancel();
-        var bitmap = _image.Source as Bitmap;
-        _image.Source = null;
-        bitmap?.Dispose();
+        if (!keepImage)
+        {
+            var bitmap = _image.Source as Bitmap;
+            _image.Source = null;
+            bitmap?.Dispose();
+            ResetZoom();
+        }
+        ShowProgress(false);
         _status.Text = null;
         _retry.IsVisible = false;
     }

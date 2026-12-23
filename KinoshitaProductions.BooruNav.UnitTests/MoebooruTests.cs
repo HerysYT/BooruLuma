@@ -54,6 +54,19 @@ public sealed class MoebooruTests
     }
 
     [Fact]
+    public async Task Tag_types_sent_with_the_posts_become_categories()
+    {
+        using var fixture = new Fixture("{\"posts\":" + Body + ",\"tags\":{\"landscape\":\"general\",\"blue_sky\":\"artist\",\"other\":\"character\"}}");
+        using var http = new HttpClient(fixture);
+        var post = (await new RemoteBooruClient(http).SearchAsync(Site("yande.re"), "landscape", 0, 1,
+            ContentRatingFilter.Safe, Token)).Posts.Single();
+        fixture.Url!.Query.ShouldContain("include_tags=1");
+        post.TagCategories.Count.ShouldBe(2);
+        post.TagCategories["landscape"].ShouldBe(TagCategory.General);
+        post.TagCategories["blue_sky"].ShouldBe(TagCategory.Artist);
+    }
+
+    [Fact]
     public async Task Canonical_endpoint_preserves_an_existing_alias_site_id()
     {
         using var fixture = new Fixture(Body);

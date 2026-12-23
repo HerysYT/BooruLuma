@@ -2,6 +2,7 @@ using System;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Threading;
 using KinoshitaProductions.BooruNav.Gallery;
 using KinoshitaProductions.BooruNav.ViewModels;
 using Microsoft.Extensions.DependencyInjection;
@@ -70,5 +71,32 @@ public partial class MainView
         var previous = _thumbnailPrefetch;
         _thumbnailPrefetch = null;
         previous?.Cancel();
+    }
+
+    private CancellationTokenSource? _previewPrefetch;
+
+    private void SchedulePreviewPrefetch(MainViewModel model)
+    {
+        var previous = _previewPrefetch;
+        var work = _previewPrefetch = new CancellationTokenSource();
+        // Runs after the new image is on screen, so it joins a download already in progress instead of restarting it.
+        Dispatcher.UIThread.Post(async () =>
+        {
+            if (App.Services?.GetService<ImageLoader>() is { } loader && !work.IsCancellationRequested)
+            {
+                var loading = loader.PrefetchPreviewsAsync(model.PreviewsToLoad, work.Token);
+                previous?.Cancel();
+                try { await loading; }
+                catch (OperationCanceledException) when (work.IsCancellationRequested) { }
+            }
+            else
+                previous?.Cancel();
+        }, DispatcherPriority.Background);
+    }
+
+    private void CancelPreviewPrefetch()
+    {
+        _previewPrefetch?.Cancel();
+        _previewPrefetch = null;
     }
 }

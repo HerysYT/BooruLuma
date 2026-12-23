@@ -13,5 +13,6 @@
   <Project Path="KinoshitaProductions.BooruNav.iOS/KinoshitaProductions.BooruNav.iOS.csproj">
     <Deploy />
   </Project>
+  <Project Path="KinoshitaProductions.BooruNav.Mcp/KinoshitaProductions.BooruNav.Mcp.csproj" />
   <Project Path="KinoshitaProductions.BooruNav/KinoshitaProductions.BooruNav.csproj" />
 </Solution>

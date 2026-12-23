@@ -1,13 +1,17 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.IO.Compression;
 using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using KinoshitaProductions.BooruNav.Controls;
 using KinoshitaProductions.BooruNav.Gallery;
@@ -161,7 +165,7 @@ public sealed class ImageLoadingTests
     }
 
     [AvaloniaFact]
-    public async Task Reopening_last_preview_avoids_a_second_http_request()
+    public async Task Reopening_a_recent_preview_avoids_a_second_http_request()
     {
         using var handler = new ImageHandler((_, _, _) => Task.FromResult(ImageResponse()));
         using var loader = new ImageLoader(new HttpClient(handler, false));
@@ -173,6 +177,20 @@ public sealed class ImageLoadingTests
 
         using var different = await loader.LoadAsync(other, 0, 0, 1080, false, Token);
         using var previous = await loader.LoadAsync(Thumbnail, 0, 0, 1080, false, Token);
+        handler.Count.ShouldBe(2);
+    }
+
+    [AvaloniaFact]
+    public async Task Album_pages_downloaded_ahead_open_without_another_request()
+    {
+        using var handler = new ImageHandler((_, uri, _) => Task.FromResult(uri.AbsolutePath == "/2"
+            ? new HttpResponseMessage(HttpStatusCode.NotFound) : ImageResponse()));
+        using var loader = new ImageLoader(new HttpClient(handler, false));
+        Uri Page(int number) => new("https://fixture.invalid/" + number);
+        await loader.PrefetchPreviewsAsync([Page(1), Page(2), Page(3)], Token);
+        handler.Count.ShouldBe(3);
+        using var first = await loader.LoadAsync(Page(1), 0, 0, 360, false, Token);
+        using var third = await loader.LoadAsync(Page(3), 0, 0, 360, false, Token);
         handler.Count.ShouldBe(3);
     }
 
@@ -297,6 +315,40 @@ public sealed class ImageLoadingTests
     [AvaloniaTheory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task Image_keeps_trying_by_itself_after_dropped_connections_and_refusals(bool thumbnail)
+    {
+        var delays = RemoteImage.RetryDelays;
+        RemoteImage.RetryDelays = [TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5)];
+        using var handler = new ImageHandler((call, _, _) => call switch
+        {
+            // A cut connection is already repeated three times by the loader itself.
+            <= 3 => throw new IOException("fixture connection reset"),
+            4 or 5 or 6 => Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)),
+            _ => Task.FromResult(ImageResponse())
+        });
+        using var loader = new ImageLoader(new HttpClient(handler, false));
+        var remote = new RemoteImage(loader) { IsThumbnail = thumbnail };
+        var window = new Window { Content = remote };
+        window.Show();
+        try
+        {
+            remote.Request = new ImageRequest(Thumbnail);
+            var image = remote.Children.OfType<Image>().Single();
+            await WaitForAsync(() => image.Source is not null);
+            handler.Count.ShouldBe(7);
+            remote.Children.OfType<Button>().Single().IsVisible.ShouldBeFalse();
+            remote.Children.OfType<TextBlock>().Single().Text.ShouldBeNullOrEmpty();
+        }
+        finally
+        {
+            RemoteImage.RetryDelays = delays;
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task Successfully_loaded_fallback_does_not_show_a_retry_over_the_image(bool thumbnail)
     {
         var fallback = new Uri("https://fixture.invalid/fallback.webp");
@@ -351,6 +403,123 @@ public sealed class ImageLoadingTests
         finally
         {
             primaryResponse.TrySetResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            window.Close();
+        }
+    }
+
+    [AvaloniaTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Original_keeps_the_light_image_visible_until_it_arrives(bool fails)
+    {
+        var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var original = new Uri("https://fixture.invalid/original.png");
+        using var handler = new ImageHandler((_, uri, token) => uri == original
+            ? release.Task.WaitAsync(token) : Task.FromResult(ImageResponse()));
+        using var loader = new ImageLoader(new HttpClient(handler, false));
+        var remote = new RemoteImage(loader) { Request = new ImageRequest(Thumbnail) };
+        var window = new Window { Content = remote };
+        window.Show();
+        try
+        {
+            var image = remote.Children.OfType<Image>().Single();
+            await WaitForAsync(() => image.Source is not null);
+            var light = image.Source;
+            remote.Request = new ImageRequest(original, Thumbnail, IsOriginal: true);
+            image.Source.ShouldBeSameAs(light);
+            var progress = remote.Children.OfType<ProgressBar>().Single();
+            progress.IsVisible.ShouldBeTrue();
+
+            release.SetResult(fails ? new HttpResponseMessage(HttpStatusCode.NotFound) : ImageResponse());
+            await WaitForAsync(() => !progress.IsVisible);
+            image.Source.ShouldNotBeNull();
+            ReferenceEquals(image.Source, light).ShouldBe(fails);
+            remote.Children.OfType<Button>().Single().IsVisible.ShouldBe(fails);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Animation_keeps_the_cover_then_its_still_picture_and_plays_every_frame()
+    {
+        var release = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var still = new Uri("https://fixture.invalid/still.png");
+        var zip = new Uri("https://fixture.invalid/frames.zip#ugoira=20,20");
+        using var handler = new ImageHandler((_, uri, token) => uri.AbsolutePath == zip.AbsolutePath
+            ? release.Task.WaitAsync(token) : Task.FromResult(ImageResponse()));
+        using var loader = new ImageLoader(new HttpClient(handler, false));
+        var remote = new RemoteImage(loader) { Request = new ImageRequest(Thumbnail) };
+        var window = new Window { Content = remote };
+        window.Show();
+        try
+        {
+            var image = remote.Children.OfType<Image>().Single();
+            await WaitForAsync(() => image.Source is not null);
+            var cover = image.Source;
+            remote.Request = new ImageRequest(zip, still, AnimateGif: true) { Replaces = Thumbnail };
+            image.Source.ShouldBeSameAs(cover);
+            await WaitForAsync(() => !ReferenceEquals(image.Source, cover));
+            remote.Children.OfType<ProgressBar>().Single().IsVisible.ShouldBeTrue();
+
+            var frame = await ImageResponse().Content.ReadAsByteArrayAsync(Token);
+            using var output = new MemoryStream();
+            using (var archive = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true))
+                foreach (var name in new[] { "000000.png", "000001.png" })
+                {
+                    using var entry = archive.CreateEntry(name).Open();
+                    entry.Write(frame);
+                }
+            var before = image.Source;
+            release.SetResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(output.ToArray()) });
+            for (var step = 0; step < 3; step++)
+            {
+                await WaitForAsync(() => !ReferenceEquals(image.Source, before));
+                before = image.Source;
+            }
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [AvaloniaFact]
+    public async Task Zoom_keeps_the_touched_point_stays_inside_the_image_and_resets_with_the_next_image()
+    {
+        using var handler = new ImageHandler((_, _, _) => Task.FromResult(ImageResponse()));
+        using var loader = new ImageLoader(new HttpClient(handler, false));
+        var remote = new RemoteImage(loader) { Request = new ImageRequest(Thumbnail) };
+        var zoom = new ZoomGestureRecognizer { Image = remote };
+        var surface = new Border { Child = remote, Background = Avalonia.Media.Brushes.Black };
+        surface.GestureRecognizers.Add(zoom);
+        var window = new Window { Width = 400, Height = 400, Content = surface };
+        window.Show();
+        try
+        {
+            var image = remote.Children.OfType<Image>().Single();
+            await WaitForAsync(() => image.Source is not null);
+            Matrix Current() => image.RenderTransform?.Value ?? Matrix.Identity;
+
+            remote.ZoomAt(new Point(300, 200), 2);
+            // The point under the finger, 100 px right of the center, has not moved.
+            (new Point(100, 0) * Current()).X.ShouldBe(200 - 100, 0.01);
+            window.MouseDown(new Point(200, 200), MouseButton.Left);
+            window.MouseMove(new Point(230, 200), RawInputModifiers.LeftMouseButton);
+            Current().M31.ShouldBe(-70, 0.01);
+            window.MouseMove(new Point(2000, 200), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Point(2000, 200), MouseButton.Left);
+            Current().M31.ShouldBe(200, 0.01);
+
+            remote.Request = new ImageRequest(new Uri("https://fixture.invalid/original.png"), Thumbnail, IsOriginal: true);
+            remote.IsZoomed.ShouldBeTrue();
+            remote.Request = new ImageRequest(new Uri("https://fixture.invalid/next.webp"));
+            remote.IsZoomed.ShouldBeFalse();
+        }
+        finally
+        {
             window.Close();
         }
     }

@@ -16,7 +16,24 @@ public partial class MainViewModel
 {
     private CancellationTokenSource? _tagRequest;
     public IReadOnlyList<PostTagViewModel> SelectedTagItems { get; private set; } = [];
-    public bool HasSelectedTagItems => SelectedTagItems.Count > 0;
+    public IReadOnlyList<PostTagGroup> SelectedTagGroups { get; private set; } = [];
+    public bool HasSelectedTagItems => SelectedTagGroups.Count > 0;
+    private static readonly TagCategory[] TagOrder =
+        [TagCategory.Artist, TagCategory.Character, TagCategory.Copyright, TagCategory.General, TagCategory.Metadata];
+    // Some sites file these under general tags, or do not classify tags at all.
+    private static readonly HashSet<string> MediaTags = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "animated", "animated_gif", "gif", "video", "webm", "mp4", "sound", "has_audio", "audio", "no_sound", "loop",
+        "looping_animation", "highres", "absurdres", "incredibly_absurdres", "lowres", "ugoira", "うごイラ"
+    };
+    // A tag the site does not classify is listed with the normal ones.
+    private static TagCategory GroupOf(PostTagViewModel tag) =>
+        tag.Category == TagCategory.Unknown ? TagCategory.General : tag.Category;
+    private static TagCategory CategoryOf(NozomiPost post, string name, TagCategory category) =>
+        category is TagCategory.Unknown or TagCategory.General && MediaTags.Contains(name) ? TagCategory.Metadata
+        // Pixiv has a single kind of tag.
+        : post.SiteId == BooruSite.Pixiv.Id && TagNames.KindOf(name, post.TagTranslations?.GetValueOrDefault(name)) is var kind and not TagCategory.Unknown ? kind
+        : category;
 
     private void UpdateSelectedTags()
     {
@@ -56,10 +73,16 @@ public partial class MainViewModel
     private void SetSelectedTags(NozomiPost? post, IReadOnlyDictionary<string, TagCategory>? categories)
     {
         SelectedTagItems = (post?.Tags ?? []).Distinct(StringComparer.Ordinal)
-            .Select(name => new PostTagViewModel(name, categories?.GetValueOrDefault(name) ?? TagCategory.Unknown))
-            .OrderBy(tag => tag.Category == TagCategory.Artist ? 0 : tag.Category == TagCategory.Metadata ? 1 : 2)
+            .Select(name => new PostTagViewModel(name, CategoryOf(post!, name, categories?.GetValueOrDefault(name) ?? TagCategory.Unknown),
+                post?.TagTranslations?.GetValueOrDefault(name)))
+            .Concat(post?.ArtistTag is { } artist ? [new PostTagViewModel(artist, TagCategory.Artist) { Label = post.Artist!, CanInclude = post.ArtistId is not null }] : [])
+            .OrderBy(tag => Array.IndexOf(TagOrder, GroupOf(tag)))
             .ThenBy(tag => tag.Name, StringComparer.OrdinalIgnoreCase).ThenBy(tag => tag.Name, StringComparer.Ordinal).ToArray();
+        var groups = SelectedTagItems.GroupBy(GroupOf)
+            .Select(group => new PostTagGroup(_text.Get("Gallery_TagCategory" + group.Key), group.ToArray())).ToList();
+        SelectedTagGroups = groups;
         OnPropertyChanged(nameof(SelectedTagItems));
+        OnPropertyChanged(nameof(SelectedTagGroups));
         OnPropertyChanged(nameof(HasSelectedTagItems));
     }
 }

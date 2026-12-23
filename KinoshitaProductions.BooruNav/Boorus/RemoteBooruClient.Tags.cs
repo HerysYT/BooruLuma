@@ -42,8 +42,8 @@ public sealed partial class RemoteBooruClient
         }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
-        // Safebooru ignores the DAPI names parameter. Its own post page supplies all tag types in one request.
-        if (site.BaseUri.Host is "safebooru.org" or "www.safebooru.org")
+        // Safebooru and Xbooru ignore the DAPI names parameter. Their post page supplies all tag types in one request.
+        if (site.BaseUri.Host is "safebooru.org" or "www.safebooru.org" or "xbooru.com")
         {
             if (postId is > 0 && names.Any(name => !result.ContainsKey(name)))
                 await ReadSafebooruTagCategoriesAsync(site, baseUri, postId.Value, names, result, deadline.Token).ConfigureAwait(false);

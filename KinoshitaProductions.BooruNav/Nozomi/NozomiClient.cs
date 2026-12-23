@@ -53,6 +53,7 @@ public sealed class NozomiClient : IDisposable
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         if (pageSize is < 1 or > 128)
             throw new ArgumentOutOfRangeException(nameof(pageSize));
+        var popular = PopularOrder.Take(ref query);
         var terms = ParseTerms(query);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(90));
@@ -62,7 +63,7 @@ public sealed class NozomiClient : IDisposable
         {
             string primary = terms.FirstOrDefault(term => !term.StartsWith('-')) ?? "";
             var filterTerms = terms.Where(term => term != primary).ToArray();
-            var filterQuery = string.Join(" ", terms);
+            var filterQuery = string.Join(" ", terms) + (popular ? " " + PopularOrder.Term : "");
             if (offset == 0 || _filterQuery != filterQuery)
             {
                 _filterQuery = null;
@@ -70,7 +71,7 @@ public sealed class NozomiClient : IDisposable
                 _primaryIds = null;
                 _filters.Clear();
                 if (primary.Length > 0)
-                    (_primaryTerm, _primaryIds) = await ReadTagIndexAsync(primary, retryRequests, cancellationToken)
+                    (_primaryTerm, _primaryIds) = await ReadTagIndexAsync(primary, retryRequests, cancellationToken, popular: popular)
                         .ConfigureAwait(false);
                 foreach (string term in filterTerms)
                 {
@@ -98,7 +99,7 @@ public sealed class NozomiClient : IDisposable
                 int requested = pageSize - posts.Count;
                 var index = _primaryIds is { } ids
                     ? SliceIndex(ids, cursor, requested)
-                    : await ReadIndexRangeAsync(_primaryTerm, cursor, requested, retryRequests, cancellationToken)
+                    : await ReadIndexRangeAsync(_primaryTerm, cursor, requested, retryRequests, popular, cancellationToken)
                         .ConfigureAwait(false);
                 totalCount = index.TotalCount;
                 cursor += index.Ids.Length;
@@ -124,14 +125,22 @@ public sealed class NozomiClient : IDisposable
     private static string[] ParseTerms(string query)
     {
         var terms = (query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Select(term => term.Replace("/", "", StringComparison.Ordinal)).Distinct().ToArray();
+            .Select(term => AnyCase(term.Replace("/", "", StringComparison.Ordinal))).Distinct().ToArray();
         if (terms.Length > 8 || terms.Any(term => term.Length is 0 or > 200 || term == "-"))
             throw new ArgumentException("Use até oito tags válidas, separadas por espaços.", nameof(query));
         return terms;
     }
 
-    private static string IndexUrl(string term) => DataHost + (term.Length == 0
-        ? "index.nozomi" : "nozomi/" + Uri.EscapeDataString(term) + ".nozomi");
+    // The site keeps "milf", "Milf" and "MILF" in separate indexes, and most posts are in the lower case one.
+    private static string AnyCase(string term)
+    {
+        var lower = term.ToLowerInvariant();
+        return lower == term || term.Contains('|') ? term : lower + "|" + (term[0] == '-' ? term[1..] : term);
+    }
+
+    private static string IndexUrl(string term, bool popular) => DataHost + (term.Length == 0
+        ? popular ? "index-Popular.nozomi" : "index.nozomi"
+        : popular ? "nozomi/popular/" + Uri.EscapeDataString(term) + "-Popular.nozomi" : "nozomi/" + Uri.EscapeDataString(term) + ".nozomi");
 
     private static (uint[] Ids, int? TotalCount, bool HasMore) SliceIndex(uint[] ids, int offset, int count)
     {
@@ -140,11 +149,26 @@ public sealed class NozomiClient : IDisposable
     }
 
     private async Task<(string Term, uint[]? Ids)> ReadTagIndexAsync(string term, bool retryRequests,
-        CancellationToken token, bool allowRangeFallback = true)
+        CancellationToken token, bool allowRangeFallback = true, bool popular = false)
     {
+        // "big_ass|bigass" are spellings of one tag that the site indexes apart. Newest posts have the highest IDs.
+        if (term.Contains('|'))
+        {
+            var names = term.Split('|', StringSplitOptions.RemoveEmptyEntries);
+            var indexes = new List<uint[]>(names.Length);
+            foreach (var name in names)
+            {
+                if ((await ReadTagIndexAsync(name, retryRequests, token, allowRangeFallback, popular).ConfigureAwait(false)).Ids is not { } found)
+                    return (names[0], null);
+                indexes.Add(found);
+            }
+            return (term, (popular
+                ? indexes.SelectMany(found => found.Select((id, rank) => (id, rank))).OrderBy(item => item.rank).Select(item => item.id).Distinct()
+                : indexes.SelectMany(found => found).Distinct().OrderDescending()).ToArray());
+        }
         while (true)
         {
-            using var request = CreateRequest(IndexUrl(term));
+            using var request = CreateRequest(IndexUrl(term, popular));
             request.Headers.AcceptEncoding.ParseAdd("identity");
             using var response = await SendAsync(request, retryRequests, token).ConfigureAwait(false);
             if (response.StatusCode == HttpStatusCode.NotFound)
@@ -168,10 +192,10 @@ public sealed class NozomiClient : IDisposable
     }
 
     private async Task<(uint[] Ids, int? TotalCount, bool HasMore)> ReadIndexRangeAsync(
-        string term, int offset, int count, bool retryRequests, CancellationToken token)
+        string term, int offset, int count, bool retryRequests, bool popular, CancellationToken token)
     {
         long start = (long)offset * 4;
-        using var request = CreateRequest(IndexUrl(term));
+        using var request = CreateRequest(IndexUrl(term, popular));
         request.Headers.Range = new RangeHeaderValue(start, start + count * 4 - 1);
         // The CDN compresses full responses when gzip is offered, defeating byte-range pagination.
         request.Headers.AcceptEncoding.ParseAdd("identity");

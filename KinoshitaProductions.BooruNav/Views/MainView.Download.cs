@@ -288,7 +288,7 @@ public partial class MainView
     {
         if (media.HasOriginal != true)
             throw new OriginalMediaUnavailableException();
-        using var cached = media.IsVideo ? null : App.Services?.GetService<ImageLoader>()?.TryOpenCachedPreview(media.MediaUrl);
+        using var cached = media.IsVideo || Ugoira.Is(media.MediaUrl) ? null : App.Services?.GetService<ImageLoader>()?.TryOpenCachedPreview(media.MediaUrl);
         if (cached is not null)
             await downloader.SaveCachedAsync(cached, path, progress, token, overwrite).ConfigureAwait(false);
         else

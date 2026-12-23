@@ -32,6 +32,31 @@ public sealed class DownloadRetry(TimeProvider? timeProvider = null)
         get { lock (_sync) return _stopped is not null; }
     }
 
+    /// <summary>Pauses between rounds for something the reader is waiting for: about a minute in all.</summary>
+    internal static readonly TimeSpan[] PatientDelays =
+        [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8), TimeSpan.FromSeconds(15),
+         TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(15)];
+
+    /// <summary>Repeats whole rounds so a weak connection recovers by itself instead of asking for a click.</summary>
+    internal static async Task<T> KeepTryingAsync<T>(Func<CancellationToken, Task<T>> action, TimeSpan[] delays,
+        Action? waiting, CancellationToken token)
+    {
+        for (var round = 0; ; round++)
+        {
+            TimeSpan delay;
+            try { return await new DownloadRetry().ExecuteAsync(action, token); }
+            // An unexpected answer is often a momentary block page, but may be permanent: insist less.
+            catch (Exception error) when (!token.IsCancellationRequested && round < delays.Length &&
+                (IsTransient(error) || error is InvalidDataException && round < 2) &&
+                !((error as DownloadHttpException)?.RetryAfter > MaximumServerDelay))
+            {
+                delay = (error as DownloadHttpException)?.RetryAfter is { } asked && asked > delays[round] ? asked : delays[round];
+            }
+            waiting?.Invoke();
+            await Task.Delay(delay, token);
+        }
+    }
+
     public async Task<T> ExecuteAsync<T>(Func<CancellationToken, Task<T>> action,
         CancellationToken cancellationToken)
     {
@@ -90,7 +115,7 @@ public sealed class DownloadRetry(TimeProvider? timeProvider = null)
         }
     }
 
-    private static bool IsTransient(Exception error) => error switch
+    internal static bool IsTransient(Exception error) => error switch
     {
         HttpRequestException http => http.StatusCode is null or HttpStatusCode.RequestTimeout or
             HttpStatusCode.TooManyRequests or HttpStatusCode.InternalServerError or

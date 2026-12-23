@@ -26,6 +26,7 @@ public sealed partial class RemoteBooruClient
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(40));
         token = deadline.Token;
+        var popular = PopularOrder.Take(ref query);
         albumId ??= ParseNhentaiAlbumQuery(query);
         if (albumId is { } id)
         {
@@ -33,9 +34,12 @@ public sealed partial class RemoteBooruClient
             return new NozomiPage(post is null ? [] : [post], page + 1, false, post is null ? 0 : 1);
         }
 
+        // Only the search has an order, and it does not accept an empty text.
+        if (popular && string.IsNullOrWhiteSpace(query))
+            query = "pages:>0";
         string endpoint = string.IsNullOrWhiteSpace(query)
             ? FormattableString.Invariant($"api/v2/galleries?page={page + 1}&per_page={pageSize}")
-            : FormattableString.Invariant($"api/v2/search?query={Uri.EscapeDataString(FormatNhentaiQuery(query.Trim()))}&page={page + 1}");
+            : FormattableString.Invariant($"api/v2/search?query={Uri.EscapeDataString(FormatNhentaiQuery(query.Trim()))}{(popular ? "&sort=popular" : "")}&page={page + 1}");
         using var document = await ReadNhentaiJsonAsync(site, endpoint, allowMissing: false, token).ConfigureAwait(false)
             ?? throw new InvalidDataException("O nhentai.net devolveu uma lista vazia.");
         var root = document.RootElement;
@@ -193,8 +197,19 @@ public sealed partial class RemoteBooruClient
             throw new InvalidDataException("O nhentai.net devolveu um formato de imagem desconhecido.");
     }
 
-    private static bool IsNhentaiTagType(string? type) =>
+    internal static bool IsNhentaiTagType(string? type) =>
         type is "tag" or "artist" or "group" or "parody" or "character" or "language" or "category";
+
+    /// <summary>The list of albums has no tag names, so the site itself must leave out the blocked ones.</summary>
+    internal static string ExcludeNhentaiTags(string query, IEnumerable<string> blocked)
+    {
+        // A number or an address opens one album. That is an explicit choice.
+        if (ParseNhentaiAlbumQuery(query) is not null)
+            return query;
+        var excluded = blocked.Where(tag => tag.IndexOf(':') is > 0 and var separator && separator + 1 < tag.Length &&
+            IsNhentaiTagType(tag[..separator]) && !tag.Contains('"')).Take(40).Select(tag => "-" + tag);
+        return string.Join(' ', excluded.Prepend(query)).Trim();
+    }
 
     private static string FormatNhentaiQuery(string query) =>
         Regex.Replace(query, @"(?:[^""\s]+|""[^""]*"")+", static match =>

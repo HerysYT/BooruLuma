@@ -15,6 +15,8 @@ public sealed record GallerySession(string SiteId, string Query, int PageOffset 
     public int Version { get; init; } = 1;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool GroupDuplicates { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PopularFirst { get; init; }
 
     [JsonIgnore]
     public bool IsValid => Version == 1 && SiteId is { Length: > 0 and <= 512 } &&

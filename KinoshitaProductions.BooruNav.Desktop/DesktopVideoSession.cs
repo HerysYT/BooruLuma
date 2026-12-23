@@ -19,7 +19,7 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
         Core.Initialize();
         // D3D11VA can lose decoded pictures when a clip seeks or its embedded surface is replaced.
         // Keep hardware presentation, but decode independently of the surface and graphics driver.
-        var engine = new LibVLC("--no-video-title-show", "--network-caching=1000",
+        var engine = new LibVLC("--no-video-title-show", "--network-caching=500",
             "--no-snapshot-preview", "--avcodec-hw=none");
         engine.SetUserAgent("BooruLuma", NozomiClient.UserAgent);
         return engine;
@@ -32,6 +32,8 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
     private MediaPlayer? _player;
     private VlcMedia? _media;
     private Uri? _source;
+    // The original, while a lighter copy from the site is playing.
+    private Uri? _original;
     private Task? _disposeTask;
     private Task? _pollTask;
     private int _started;
@@ -50,6 +52,13 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
     public DesktopVideoSession()
     {
         Surface = new VideoSurface(handle => _handle.TrySetResult(handle), () => DisposeAsync().AsTask());
+    }
+
+    public Task StartAsync(NozomiMedia media, int volume)
+    {
+        if (media.VideoPreview is not { } preview) return StartAsync(media.MediaUrl, volume);
+        _original = media.MediaUrl;
+        return StartAsync(preview.Url, volume);
     }
 
     public async Task StartAsync(Uri source, int volume)
@@ -81,12 +90,7 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
                 VlcMedia? media = null;
                 try
                 {
-                    media = new VlcMedia(engine, _source!);
-                    media.AddOption(":avcodec-hw=none");
-                    if (_source!.Scheme is "https" or "http")
-                        media.AddOption($":http-referrer={MediaRefererHandler.For(_source)}");
-                    media.AddOption(":http-reconnect");
-                    media.AddOption(":http-timeout=15");
+                    media = CreateMedia(engine, _source!);
                     player.Hwnd = handle;
                     player.EnableMouseInput = false;
                     player.EnableKeyInput = false;
@@ -108,6 +112,17 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) { Fail(error); }
+    }
+
+    private static VlcMedia CreateMedia(LibVLC engine, Uri source)
+    {
+        var media = new VlcMedia(engine, source);
+        media.AddOption(":avcodec-hw=none");
+        if (source.Scheme is "https" or "http")
+            media.AddOption($":http-referrer={MediaRefererHandler.For(source)}");
+        media.AddOption(":http-reconnect");
+        media.AddOption(":http-timeout=15");
+        return media;
     }
 
     public Task SetVolumeAsync(int volume)
@@ -180,7 +195,16 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
                 await RunNativeAsync(() =>
                 {
                     // Restart outside VLC callbacks, which execute on the native input thread.
-                    if (!_pauseRequested && !_failed && _displayedFrame && _player?.State == VLCState.Ended)
+                    if (_failed && _original is { } original && _player is { } player)
+                    {
+                        _original = null;
+                        _source = original;
+                        var previous = _media;
+                        player.Media = _media = CreateMedia(Engine.Value.Result, original);
+                        previous?.Dispose();
+                        Play();
+                    }
+                    else if (!_pauseRequested && !_failed && _displayedFrame && _player?.State == VLCState.Ended)
                         Play();
                     else
                         ApplyVolume();
@@ -222,7 +246,7 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
                 }
             }
         }
-        var phase = _failed ? VideoPlaybackPhase.Failed : state switch
+        var phase = _failed ? _original is null ? VideoPlaybackPhase.Failed : VideoPlaybackPhase.Loading : state switch
         {
             VLCState.Playing => buffer < 1 || !_displayedFrame ? VideoPlaybackPhase.Loading : VideoPlaybackPhase.Playing,
             VLCState.Paused => VideoPlaybackPhase.Paused,

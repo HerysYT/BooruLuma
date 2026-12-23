@@ -17,7 +17,7 @@ public sealed partial class GalleryTile(NozomiPost post) : ObservableObject
     public ImageRequest Image { get; } = new(post.ThumbnailUrl, post.PreviewUrl);
     public bool HasVideo { get; } = post.IsVideo;
     public bool HasGif => !Post.IsVideo &&
-        (string.Equals(Post.MediaItems[0].Extension?.TrimStart('.'), "gif", StringComparison.OrdinalIgnoreCase) ||
+        (Post.MediaItems[0].Extension?.TrimStart('.').ToLowerInvariant() is "gif" or "ugoira" || Ugoira.Is(Post.MediaUrl) ||
          Post.MediaUrl.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase));
 
     [ObservableProperty] private bool _isFavorite;

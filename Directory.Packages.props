@@ -16,8 +16,10 @@
         <PackageVersion Include="Avalonia.Android" Version="12.0.4" />
 
         <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+        <PackageVersion Include="ModelContextProtocol.AspNetCore" Version="2.5.0" />
         <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
         <PackageVersion Include="LibVLCSharp" Version="3.10.2" />
+        <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.3650.58" />
         <PackageVersion Include="VideoLAN.LibVLC.Windows" Version="3.0.24" />
         <!-- Match the SkiaSharp version used by Avalonia.Skia 12.0.4. -->
         <PackageVersion Include="SkiaSharp" Version="3.119.4" />

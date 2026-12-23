@@ -18,6 +18,7 @@ public sealed class RatingPicker : StackPanel
     private readonly Button _selectAll = new() { Name = "SelectAllRatings" };
     private readonly Button _clear = new() { Name = "ClearRatings" };
     private ContentRatingFilter _available;
+    private bool _pixivLabels;
     private bool _updating;
 
     public RatingPicker()
@@ -40,13 +41,16 @@ public sealed class RatingPicker : StackPanel
     public ContentRatingFilter Selection { get; private set; }
     public event Action<ContentRatingFilter>? SelectionChanged;
 
-    public void SetState(ContentRatingFilter available, ContentRatingFilter selected)
+    public void SetState(ContentRatingFilter available, ContentRatingFilter selected, bool pixivLabels = false)
     {
         _updating = true;
         try
         {
-            if (_available != available)
+            if (_available != available || _pixivLabels != pixivLabels)
+            {
+                _pixivLabels = pixivLabels;
                 BuildChoices(available);
+            }
             _available = available;
             Selection = selected & available;
             foreach (var (rating, checkBox) in _choices)
@@ -81,7 +85,8 @@ public sealed class RatingPicker : StackPanel
                 continue;
             var checkBox = new CheckBox
             {
-                Name = "Rating" + rating, Content = text.Get("Booru_Rating_" + rating),
+                Name = "Rating" + rating,
+                Content = _pixivLabels && rating == ContentRatingFilter.Explicit ? "R-18 / R-18G" : text.Get("Booru_Rating_" + rating),
                 MinHeight = 34, HorizontalAlignment = HorizontalAlignment.Stretch
             };
             checkBox.IsCheckedChanged += (_, _) => ChangeSelection(checkBox.IsChecked == true
@@ -95,7 +100,7 @@ public sealed class RatingPicker : StackPanel
     {
         if (_updating || Selection == selection)
             return;
-        SetState(_available, selection);
+        SetState(_available, selection, _pixivLabels);
         SelectionChanged?.Invoke(Selection);
     }
 }

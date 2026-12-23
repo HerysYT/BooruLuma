@@ -195,8 +195,8 @@ public class GalleryActionsTests
                 Click(openTags);
                 panel.IsEffectivelyVisible.ShouldBeTrue();
                 panel.Bounds.Height.ShouldBeGreaterThan(40);
-                tags.Items.OfType<PostTagViewModel>().Select(tag => tag.Name)
-                    .ShouldBe(["demo_artist", "highres", "landscape", "round_glasses"]);
+                tags.Items.OfType<PostTagGroup>().SelectMany(group => group.Tags).Select(tag => tag.Name)
+                    .ShouldBe(["demo_artist", "landscape", "round_glasses", "highres"]);
             }
             finally { window.Close(); }
         }

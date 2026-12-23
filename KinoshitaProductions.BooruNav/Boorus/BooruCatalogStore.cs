@@ -63,7 +63,9 @@ public sealed class BooruCatalogStore
             new SavedSite(site.Name, site.BaseUri, site.Engine, site.UserId,
                 CanStoreApiKeys && !string.IsNullOrEmpty(site.ApiKey) ? ProtectKey(site.ApiKey) : null,
                 JsonSerializer.SerializeToElement(Enum.IsDefined(site.Rating) ? site.Rating : ContentRating.All),
-                JsonSerializer.SerializeToElement(ValidVisibleRatings(site.VisibleRatings)))).ToArray());
+                JsonSerializer.SerializeToElement(ValidVisibleRatings(site.VisibleRatings)),
+                CanStoreApiKeys && site is { Engine: BooruEngine.Pixiv, PixivSessionToken: { } pixivSession }
+                    ? ProtectKey(pixivSession) : null)).ToArray());
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -120,7 +122,11 @@ public sealed class BooruCatalogStore
             var sites = document.Sites.Where(site => !IsRetiredExperimentalSource(site))
                 .Select(site => new BooruSite(site.Name, site.BaseUri, site.Engine,
                 site.UserId, string.IsNullOrEmpty(site.ProtectedApiKey) ? null : UnprotectKey(site.ProtectedApiKey))
-                { Rating = ReadRating(site.Rating), VisibleRatings = ReadVisibleRatings(site.VisibleRatings) }).ToArray();
+                {
+                    Rating = ReadRating(site.Rating), VisibleRatings = ReadVisibleRatings(site.VisibleRatings),
+                    PixivSessionToken = site.Engine == BooruEngine.Pixiv && site.BaseUri == BooruSite.Pixiv.BaseUri &&
+                        site.ProtectedPixivSession is { Length: > 0 } session ? UnprotectKey(session) : null
+                }).ToArray();
             var state = new BooruCatalogState(selectedId, sites);
             Validate(state);
             // Keep existing IDs for saved selections, favorites and credentials while updating known API engines.
@@ -175,6 +181,9 @@ public sealed class BooruCatalogStore
                 normalized != site.BaseUri || !Enum.IsDefined(site.Engine) ||
                 site.UserId is { Length: > 256 } || site.ApiKey is { Length: > 4096 } || !ids.Add(site.Id))
                 throw new InvalidDataException("O catálogo contém um booru inválido ou duplicado.");
+            if (site.PixivSessionToken is not null && (site.Engine != BooruEngine.Pixiv ||
+                site.BaseUri != BooruSite.Pixiv.BaseUri || !PixivSession.IsValid(site.PixivSessionToken)))
+                throw new InvalidDataException("A sessão do Pixiv é inválida.");
         }
     }
 
@@ -251,7 +260,8 @@ public sealed class BooruCatalogStore
 
     private sealed record CatalogDocument(int Version, string? SelectedId, SavedSite[] Sites);
     private sealed record SavedSite(string Name, Uri BaseUri, BooruEngine Engine, string? UserId,
-        string? ProtectedApiKey, JsonElement Rating = default, JsonElement VisibleRatings = default);
+        string? ProtectedApiKey, JsonElement Rating = default, JsonElement VisibleRatings = default,
+        string? ProtectedPixivSession = null);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct DataBlob { public int Length; public IntPtr Data; }

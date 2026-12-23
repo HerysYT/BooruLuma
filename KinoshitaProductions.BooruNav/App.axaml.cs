@@ -2,7 +2,9 @@ using System;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using CommunityToolkit.Mvvm.Messaging;
@@ -28,8 +30,13 @@ public partial class App : Application
 
     public static IBackgroundDownloadService? BackgroundDownloads { get; set; }
     public static IBooruKeyProtector? BooruKeyProtector { get; set; }
+    public static Func<TopLevel, Task<string?>>? SignInToPixiv { get; set; }
     public static Func<Uri, bool>? HasDownloadFolderGrant { get; set; }
     public static Func<Uri, string, bool?>? DownloadDocumentExists { get; set; }
+    /// <summary>Opens a saved document in another app. Null uses the launcher of the system.</summary>
+    public static Func<Uri, bool>? OpenDocument { get; set; }
+    /// <summary>Reads a frame of a saved video as an encoded picture. Null keeps the video icon.</summary>
+    public static Func<Uri, System.IO.Stream>? ReadVideoThumbnail { get; set; }
 
     /// <summary>
     /// Whether the runtime device-switcher overlay is shown. A plain switch for now — replace this
@@ -79,7 +86,8 @@ public partial class App : Application
         services.AddSingleton<IThemeService, ThemeService>();
         services.AddSingleton<ILocalizationService>(LocalizationService.Instance);
         services.AddSingleton(_ => new NozomiClient());
-        services.AddSingleton(_ => new RemoteBooruClient(CreateHttpClient(DecompressionMethods.All, allowRedirects: false)));
+        services.AddSingleton(_ => new RemoteBooruClient(CreateHttpClient(DecompressionMethods.All,
+            allowRedirects: false, useCookies: false)));
         services.AddSingleton(_ => new BooruTagClient(CreateHttpClient(DecompressionMethods.All, allowRedirects: false)));
         services.AddSingleton(_ => new BooruCatalogStore(Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "BooruNav", "boorus.json"), BooruKeyProtector));
@@ -109,13 +117,14 @@ public partial class App : Application
         services.AddTransient<LanguageSelectorViewModel>();
     }
 
-    private static HttpClient CreateHttpClient(DecompressionMethods decompression, bool allowRedirects = true,
-        RemoteBooruClient? mediaBooruClient = null)
+    internal static HttpClient CreateHttpClient(DecompressionMethods decompression, bool allowRedirects = true,
+        RemoteBooruClient? mediaBooruClient = null, bool useCookies = true)
     {
         var handler = new SocketsHttpHandler
         {
             AutomaticDecompression = decompression,
             AllowAutoRedirect = allowRedirects,
+            UseCookies = useCookies,
             PooledConnectionLifetime = TimeSpan.FromMinutes(5)
         };
         var client = new HttpClient(mediaBooruClient is null ? handler : new MediaRefererHandler(handler, mediaBooruClient));

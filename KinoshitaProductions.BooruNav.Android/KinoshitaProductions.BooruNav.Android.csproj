@@ -6,10 +6,12 @@
     <Nullable>enable</Nullable>
     <ApplicationId>io.github.herysyt.booruchan</ApplicationId>
     <ApplicationTitle>BooruLuma</ApplicationTitle>
-    <ApplicationVersion>32</ApplicationVersion>
-    <ApplicationDisplayVersion>1.0.31</ApplicationDisplayVersion>
+    <ApplicationVersion>45</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0.44</ApplicationDisplayVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
     <AndroidEnableProfiledAot>false</AndroidEnableProfiledAot>
+    <!-- .NET 10 marshal methods can leave AvaloniaAndroidApplication.OnCreate unregistered in release APKs. -->
+    <AndroidEnableMarshalMethods>false</AndroidEnableMarshalMethods>
     <TrimMode>partial</TrimMode>
     <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>

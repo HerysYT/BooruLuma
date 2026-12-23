@@ -13,13 +13,12 @@ public partial class MainViewModel
     public PostTagFilterMode GetPostTagFilter(string siteId, string tag)
     {
         var terms = (Query ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (terms.Any(term => term.Equals("-" + tag, StringComparison.OrdinalIgnoreCase)))
+        if (terms.Any(term => term[0] == '-' && TagOf(term[1..]).Equals(tag, StringComparison.OrdinalIgnoreCase)))
             return PostTagFilterMode.Block;
         var rule = _tagBlockState.GetEffectiveRule(siteId, tag);
         if (rule?.Mode == TagRuleMode.Negative)
             return PostTagFilterMode.Block;
-        return terms.Any(term => term.Equals(tag, StringComparison.OrdinalIgnoreCase) ||
-            term.Equals("+" + tag, StringComparison.OrdinalIgnoreCase)) ? PostTagFilterMode.Include : PostTagFilterMode.Neutral;
+        return terms.Any(term => TagOf(term.TrimStart('+')).Equals(tag, StringComparison.OrdinalIgnoreCase)) ? PostTagFilterMode.Include : PostTagFilterMode.Neutral;
     }
 
     public async Task<string> ApplyPostTagFiltersAsync(string siteId, IReadOnlyDictionary<string, PostTagFilterMode> changes)
@@ -59,15 +58,18 @@ public partial class MainViewModel
         }
 
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-            .Where(term => !requested.ContainsKey(term[0] is '+' or '-' ? term[1..] : term));
+            .Where(term => !requested.ContainsKey(TagOf(term[0] is '+' or '-' ? term[1..] : term)));
+        // The account goes along with the name, because two artists can have the same one.
         return string.Join(' ', terms.Concat(requested.Where(pair => pair.Value == PostTagFilterMode.Include)
-            .Select(pair => pair.Key)));
+            .Select(pair => SelectedPost is { ArtistId: { } account } post && post.ArtistTag == pair.Key
+                ? FormattableString.Invariant($"{pair.Key}#{account}") : pair.Key)));
     }
+
+    private static string TagOf(string term) => RemoteBooruClient.ArtistTerm(term).Tag;
 
     private static TagBlockState UpdatePostTagRules(TagBlockState state, string siteId,
         IReadOnlyDictionary<string, PostTagFilterMode> changes)
     {
-        var global = state.GetRules().ToDictionary(rule => rule.Tag, StringComparer.OrdinalIgnoreCase);
         var local = state.GetRules(siteId).ToDictionary(rule => rule.Tag, StringComparer.OrdinalIgnoreCase);
         var changed = false;
         foreach (var (tag, mode) in changes)
@@ -81,16 +83,17 @@ public partial class MainViewModel
                 }
                 continue;
             }
-            var inherited = global.GetValueOrDefault(tag);
-            var current = local.GetValueOrDefault(tag) ?? inherited;
-            if (current?.Mode != TagRuleMode.Negative)
+            if (IsBlocked(tag) is false)
                 continue;
-            if (inherited?.Mode == TagRuleMode.Negative)
+            local.Remove(tag);
+            // Still blocked by a global rule or by another spelling: keep only this tag free.
+            if (IsBlocked(tag))
                 local[tag] = new TagRule(tag, TagRuleMode.Disabled);
-            else
-                local.Remove(tag);
             changed = true;
         }
         return changed ? state.With(state.GetRules(), siteId, local.Values.ToArray()) : state;
+
+        bool IsBlocked(string tag) => state.With(state.GetRules(), siteId, local.Values.ToArray())
+            .GetEffectiveRule(siteId, tag)?.Mode == TagRuleMode.Negative;
     }
 }

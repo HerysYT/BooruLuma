@@ -3,9 +3,12 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Android.Graphics;
-using Android.Media;
 using Android.OS;
 using Android.Views;
+using AndroidX.Media3.Common;
+using AndroidX.Media3.DataSource;
+using AndroidX.Media3.ExoPlayer;
+using AndroidX.Media3.ExoPlayer.Source;
 using Avalonia.Android;
 using Avalonia.Controls;
 using Avalonia.Platform;
@@ -24,7 +27,10 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
     private readonly AndroidVideoSurface _surface;
     private readonly Timer _timer;
     private readonly CancellationTokenSource _lifetime = new();
-    private MediaPlayer? _player;
+    // Values of Player.STATE_IDLE, STATE_READY and REPEAT_MODE_ONE.
+    private const int StateIdle = 1, StateReady = 3, RepeatModeOne = 1;
+    private IExoPlayer? _player;
+    private PlayerListener? _listener;
     private NativeSurface? _display;
     private Uri? _source;
     private NozomiMedia? _media;
@@ -32,6 +38,8 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
     private bool _usingPreview;
     private bool _previewFailed;
     private bool _reductionAttempted;
+    private bool _originalFailed;
+    private long _readySince;
     private string? _statusKey;
     private volatile Task? _disposeTask;
     private bool _prepared;
@@ -63,6 +71,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         _media = media;
         _previewFailed = false;
         _reductionAttempted = false;
+        _originalFailed = false;
         _volume = Math.Clamp(volume, 0, 100);
         _paused = false;
         BeginPreparation();
@@ -78,13 +87,16 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         _phase = VideoPlaybackPhase.Loading;
         if (_media is not { } media) return;
         _statusKey = null;
+        // The first frame can arrive before the decoder reports its size and would show stretched.
+        if (media is { Width: > 0, Height: > 0 }) _surface.SetVideoSize(media.Width, media.Height);
         if (!_previewFailed && media.VideoPreview is { Width: > 0, Height: > 0 } preview &&
             !VideoPlaybackSize.NeedsReduction(preview.Width, preview.Height))
         {
             _source = preview.Url;
             _usingPreview = true;
         }
-        else if (VideoPlaybackSize.NeedsReduction(media.Width, media.Height))
+        // Converting needs the whole file first, so it is only for videos that this device cannot decode.
+        else if (_originalFailed && !_reductionAttempted)
         {
             _statusKey = "Player_PreparingVideo1080";
             Publish();
@@ -151,7 +163,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
     public Task SetVolumeAsync(int volume) => RunAsync(() =>
     {
         _volume = Math.Clamp(volume, 0, 100);
-        _player?.SetVolume(_volume / 100f, _volume / 100f);
+        if (_player is not null) _player.Volume = _volume / 100f;
     });
 
     public Task SetPausedAsync(bool paused) => RunAsync(() =>
@@ -159,22 +171,15 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         _paused = paused;
         if (!paused && _phase == VideoPlaybackPhase.Failed)
             BeginPreparation();
-        else if (_prepared)
-        {
-            if (!paused && _phase == VideoPlaybackPhase.Ended)
-            {
-                _player!.SeekTo(0, MediaPlayerSeekMode.ClosestSync);
-                _phase = VideoPlaybackPhase.Paused;
-            }
+        else
             ApplyPlayback();
-        }
     });
 
     public Task SeekAsync(double position) => RunAsync(() =>
     {
         if (!_prepared || _player is null || !double.IsFinite(position))
             return;
-        _player.SeekTo((long)(Math.Clamp(position, 0, 1) * _player.Duration), MediaPlayerSeekMode.ClosestSync);
+        _player.SeekTo((long)(Math.Clamp(position, 0, 1) * Math.Max(0, _player.Duration)));
     });
 
     private void PreparePlayer()
@@ -182,120 +187,124 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         ReleasePlayer();
         _phase = VideoPlaybackPhase.Loading;
         _rendered = false;
+        _readySince = 0;
         _bufferProgress = null;
         Publish();
-        if (_source is null || _display is null)
+        if (_source is null)
             return;
 
-        var player = new MediaPlayer();
-        _player = player;
-        player.Prepared += OnPrepared;
-        player.Completion += OnCompleted;
-        player.Error += OnError;
-        player.Info += OnInfo;
-        player.BufferingUpdate += OnBuffering;
-        player.VideoSizeChanged += OnVideoSizeChanged;
-        player.SetSurface(_display);
-        player.SetVolume(_volume / 100f, _volume / 100f);
-        if (_source.IsFile)
-            player.SetDataSource(_source.LocalPath);
-        else
-        {
-            using var address = global::Android.Net.Uri.Parse(_source.AbsoluteUri)!;
-            player.SetDataSource(global::Android.App.Application.Context, address, new Dictionary<string, string>
+        var context = global::Android.App.Application.Context;
+        var http = new DefaultHttpDataSource.Factory().SetUserAgent(NozomiClient.UserAgent)!
+            .SetAllowCrossProtocolRedirects(true)!;
+        if (!_source.IsFile)
+            http.SetDefaultRequestProperties(new Dictionary<string, string>
             {
-                ["User-Agent"] = NozomiClient.UserAgent,
                 ["Referer"] = MediaRefererHandler.For(_source).AbsoluteUri
             });
-        }
-        player.PrepareAsync();
-    }
-
-    private void OnPrepared(object? sender, EventArgs e) => Guard(() =>
-    {
-        if (!ReferenceEquals(sender, _player))
-            return;
-        if (!_reductionAttempted && _media is { } media &&
-            VideoPlaybackSize.NeedsReduction(_player!.VideoWidth, _player.VideoHeight))
-        {
-            _previewFailed = true;
-            _media = media with { Width = _player.VideoWidth, Height = _player.VideoHeight };
-            BeginPreparation();
-            return;
-        }
-        _prepared = true;
-        _player!.Looping = true;
-        _surface.SetVideoSize(_player!.VideoWidth, _player.VideoHeight);
+        // Half a second is enough to start; the rest keeps downloading while it plays.
+        var buffer = new DefaultLoadControl.Builder().SetBufferDurationsMs(15_000, 50_000, 500, 1_500)!
+            .SetTargetBufferBytes(48 * 1024 * 1024)!.Build();
+        var player = new ExoPlayerBuilder(context, new DefaultRenderersFactory(context).SetEnableDecoderFallback(true)!)
+            .SetMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(context, http)))!
+            .SetLoadControl(buffer)!.SetLooper(_thread.Looper)!.Build()!;
+        _player = player;
+        _listener = new PlayerListener(this, player);
+        player.AddListener(_listener);
+        player.SeekParameters = SeekParameters.ClosestSync;
+        player.RepeatMode = RepeatModeOne;
+        player.Volume = _volume / 100f;
+        if (_display is not null)
+            player.SetVideoSurface(_display);
+        using var media = MediaItem.FromUri(_source.AbsoluteUri);
+        player.SetMediaItem(media);
+        player.Prepare();
         ApplyPlayback();
-    });
+    }
 
     private void ApplyPlayback()
     {
-        if (_player is null || !_prepared || _phase == VideoPlaybackPhase.Ended)
+        if (_player is null)
             return;
-        if (_paused || !_foreground || _display is null)
-        {
-            if (_player.IsPlaying)
-                _player.Pause();
-            _phase = VideoPlaybackPhase.Paused;
-        }
-        else
-        {
-            _player.SetVolume(_volume / 100f, _volume / 100f);
-            _player.Start();
-            _phase = _rendered ? VideoPlaybackPhase.Playing : VideoPlaybackPhase.Loading;
-        }
+        var stopped = _paused || !_foreground;
+        _player.PlayWhenReady = !stopped && _display is not null;
+        _phase = stopped ? VideoPlaybackPhase.Paused
+            : _rendered && _player.PlaybackState == StateReady ? VideoPlaybackPhase.Playing : VideoPlaybackPhase.Loading;
         Publish();
     }
 
-    private void OnCompleted(object? sender, EventArgs e) => Guard(() =>
+    private void OnStateChanged(IExoPlayer player, int state) => Guard(() =>
     {
-        if (!ReferenceEquals(sender, _player)) return;
-        // Some providers still deliver completion when seeking to the end of a looping clip.
-        _player!.SeekTo(0, MediaPlayerSeekMode.ClosestSync);
-        _phase = VideoPlaybackPhase.Paused;
-        ApplyPlayback();
+        if (!ReferenceEquals(player, _player)) return;
+        if (state == StateReady) _prepared = true;
+        if (state != StateIdle) ApplyPlayback();
     });
 
-    private void OnError(object? sender, MediaPlayer.ErrorEventArgs e)
+    private void OnError(IExoPlayer player) => Guard(() =>
     {
-        e.Handled = true;
-        if (!ReferenceEquals(sender, _player)) return;
+        if (!ReferenceEquals(player, _player)) return;
         if (_usingPreview)
         {
             _previewFailed = true;
             BeginPreparation();
             return;
         }
+        if (TryReduce()) return;
         _prepared = false;
         _phase = VideoPlaybackPhase.Failed;
         Publish();
-    }
-
-    private void OnInfo(object? sender, MediaPlayer.InfoEventArgs e) => Guard(() =>
-    {
-        if (!ReferenceEquals(sender, _player)) return;
-        if (e.What == MediaInfo.VideoRenderingStart)
-            _rendered = true;
-        if (e.What == MediaInfo.BufferingStart && !_paused && _foreground && _display is not null)
-            _phase = VideoPlaybackPhase.Loading;
-        else if (e.What is MediaInfo.BufferingEnd or MediaInfo.VideoRenderingStart)
-            _phase = _paused || !_foreground || _display is null ? VideoPlaybackPhase.Paused
-                : _rendered ? VideoPlaybackPhase.Playing : VideoPlaybackPhase.Loading;
-        Publish();
     });
 
-    private void OnBuffering(object? sender, MediaPlayer.BufferingUpdateEventArgs e)
+    private bool TryReduce()
     {
-        if (!ReferenceEquals(sender, _player)) return;
-        _bufferProgress = Math.Clamp(e.Percent / 100d, 0, 1);
-        Publish();
+        if (_reductionAttempted || _source is null || _source.IsFile || _media is not { } media ||
+            !VideoPlaybackSize.NeedsReduction(media.Width, media.Height)) return false;
+        _originalFailed = true;
+        BeginPreparation();
+        return true;
     }
 
-    private void OnVideoSizeChanged(object? sender, MediaPlayer.VideoSizeChangedEventArgs e)
+    // Some decoders accept a video that is too large for them and never show a frame, without reporting an error.
+    private void CheckFirstFrame()
     {
-        if (ReferenceEquals(sender, _player))
-            _surface.SetVideoSize(e.Width, e.Height);
+        if (_rendered || _usingPreview || _player is not { PlaybackState: StateReady, PlayWhenReady: true })
+            _readySince = 0;
+        else if (_readySince == 0)
+            _readySince = System.Environment.TickCount64;
+        else if (System.Environment.TickCount64 - _readySince > 5_000)
+        {
+            _readySince = 0;
+            TryReduce();
+        }
+    }
+
+    private void OnFirstFrame(IExoPlayer player) => Guard(() =>
+    {
+        if (!ReferenceEquals(player, _player)) return;
+        _rendered = true;
+        ApplyPlayback();
+    });
+
+    private void OnVideoSize(IExoPlayer player, int width, int height) => Guard(() =>
+    {
+        if (!ReferenceEquals(player, _player) || width <= 0 || height <= 0) return;
+        // Not every site reports the size of the original, and the fallback for slow decoders depends on it.
+        if (!_usingPreview && _source?.IsFile == false && _media is { } media)
+            _media = media with { Width = width, Height = height };
+        _surface.SetVideoSize(width, height);
+    });
+
+    private sealed class PlayerListener(AndroidVideoPlaybackSession owner, IExoPlayer player)
+        : Java.Lang.Object, IPlayerListener
+    {
+        public void OnPlaybackStateChanged(int state) => owner.OnStateChanged(player, state);
+        public void OnPlayerError(PlaybackException? error)
+        {
+            System.Diagnostics.Trace.TraceWarning("Android video playback failed: {0}", error?.ErrorCodeName);
+            owner.OnError(player);
+        }
+        public void OnRenderedFirstFrame() => owner.OnFirstFrame(player);
+        public void OnVideoSizeChanged(VideoSize? size) => owner.OnVideoSize(player,
+            (int)((size?.Width ?? 0) * (size?.PixelWidthHeightRatio ?? 1)), size?.Height ?? 0);
     }
 
     private void OnForegroundChanged(bool foreground) => _ = RunAsync(() =>
@@ -307,7 +316,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
             BeginPreparation();
             return;
         }
-        if (_phase != VideoPlaybackPhase.Ended)
+        if (_phase != VideoPlaybackPhase.Failed)
             ApplyPlayback();
     });
 
@@ -319,7 +328,14 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
 
     private async Task PollAsync()
     {
-        try { await RunAsync(Publish); }
+        try
+        {
+            await RunAsync(() =>
+            {
+                CheckFirstFrame();
+                Publish();
+            });
+        }
         finally { Interlocked.Exchange(ref _pollQueued, 0); }
     }
 
@@ -328,6 +344,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         if (_disposeTask is not null) return;
         var position = _prepared ? Math.Max(0, _player?.CurrentPosition ?? 0) : 0;
         var duration = _prepared ? Math.Max(0, _player?.Duration ?? 0) : 0;
+        if (_prepared && _player is not null) _bufferProgress = Math.Clamp(_player.BufferedPercentage / 100d, 0, 1);
         StateChanged?.Invoke(new VideoPlaybackState(_phase,
             TimeSpan.FromMilliseconds(position), TimeSpan.FromMilliseconds(duration), _bufferProgress, _statusKey));
     }
@@ -365,7 +382,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
     {
         _ = RunAsync(() =>
         {
-            _player?.SetSurface(null);
+            _player?.SetVideoSurface(null);
             _display?.Dispose();
             _display = new NativeSurface(texture);
             if (_preparation is not null || _source is null)
@@ -374,7 +391,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
                 PreparePlayer();
             else
             {
-                _player.SetSurface(_display);
+                _player.SetVideoSurface(_display);
                 ApplyPlayback();
             }
         });
@@ -386,10 +403,10 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         lock (_queueGate)
             detached = _disposeTask ?? RunAsync(() =>
             {
-                _player?.SetSurface(null);
+                _player?.SetVideoSurface(null);
                 _display?.Dispose();
                 _display = null;
-                ApplyPlayback();
+                if (_phase != VideoPlaybackPhase.Failed) ApplyPlayback();
             }, runWhileClosing: true);
         try { await detached; }
         catch (Exception error)
@@ -408,14 +425,17 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         _prepared = false;
         if (_player is not { } player) return;
         _player = null;
-        player.Prepared -= OnPrepared;
-        player.Completion -= OnCompleted;
-        player.Error -= OnError;
-        player.Info -= OnInfo;
-        player.BufferingUpdate -= OnBuffering;
-        player.VideoSizeChanged -= OnVideoSizeChanged;
-        try { player.Release(); }
-        finally { player.Dispose(); }
+        try
+        {
+            if (_listener is not null) player.RemoveListener(_listener);
+            player.Release();
+        }
+        finally
+        {
+            // The listener is not disposed here: this can run inside one of its own callbacks.
+            _listener = null;
+            player.Dispose();
+        }
     }
 
     public ValueTask DisposeAsync()

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -33,7 +34,7 @@ public partial class MainView
         _suppressedSuggestionText = null;
 
         if (!SearchBox.IsFocused || Gallery is not { IsFavoritesView: false, IsInitializingBoorus: false } model ||
-            ReadActiveTag() is not { } tag || App.Services?.GetService<BooruTagClient>() is not { } client)
+            ReadActiveTag(model.ActiveSite) is not { } tag || App.Services?.GetService<BooruTagClient>() is not { } client)
         {
             CloseTagSuggestions();
             return;
@@ -53,13 +54,13 @@ public partial class MainView
         _pendingTag = (site, tag);
         try
         {
-            await Task.Delay(90, request.Token);
+            await Task.Delay(180, request.Token);
             var search = client.SuggestAsync(site, tag.Prefix, request.Token);
             if (await Task.WhenAny(search, Task.Delay(160, request.Token)) != search && _tagRequest == request)
                 TagLoading.IsVisible = true;
             var suggestions = await search;
             if (_tagRequest != request || !SearchBox.IsFocused || Gallery != model || model.ActiveSite != site ||
-                model.IsFavoritesView || ReadActiveTag() != tag)
+                model.IsFavoritesView || ReadActiveTag(site) != tag)
                 return;
 
             PresentTagSuggestions(suggestions);
@@ -90,14 +91,26 @@ public partial class MainView
             return;
         }
 
-        suggestions = suggestions.OrderByDescending(item => item.Count ?? -1).ToArray();
         if (!TagSuggestions.Items.Cast<TagSuggestion>().SequenceEqual(suggestions))
         {
             var selected = TagSuggestions.SelectedItem as TagSuggestion;
             TagSuggestions.ItemsSource = suggestions;
             TagSuggestions.SelectedItem = selected is null ? null : suggestions.FirstOrDefault(item => item.Name == selected.Name);
         }
+        FitTagSuggestions();
         TagPopup.IsOpen = true;
+    }
+
+    // The list always opens below the field. Shrink it to the space above the keyboard instead of covering the text.
+    private void FitTagSuggestions()
+    {
+        if (TopLevel.GetTopLevel(this) is not { } top ||
+            SearchBox.TranslatePoint(new Point(0, SearchBox.Bounds.Height), top) is not { } corner)
+            return;
+        var bottom = top.ClientSize.Height;
+        if (top.InputPane?.OccludedRect is { Height: > 0 } keyboard)
+            bottom = Math.Min(bottom, keyboard.Y);
+        TagSuggestions.MaxHeight = Math.Clamp(bottom - corner.Y - 12, 96, 300);
     }
 
     private void OnTagSuggestionClick(object? sender, RoutedEventArgs e)
@@ -143,8 +156,7 @@ public partial class MainView
 
     private void CompleteTag(TagSuggestion suggestion)
     {
-        if (ReadActiveTag() is not { } tag || SearchBox.Text is not { } text ||
-            !suggestion.Name.StartsWith(tag.Prefix, StringComparison.OrdinalIgnoreCase))
+        if (Gallery is not { } model || ReadActiveTag(model.ActiveSite) is not { } tag || SearchBox.Text is not { } text)
             return;
 
         var tail = text[tag.End..];
@@ -156,7 +168,7 @@ public partial class MainView
         SearchBox.CaretIndex = tag.Start + suggestion.Name.Length + 1;
     }
 
-    private ActiveTag? ReadActiveTag()
+    private ActiveTag? ReadActiveTag(BooruSite site)
     {
         var text = SearchBox.Text ?? "";
         var caret = Math.Clamp(SearchBox.CaretIndex, 0, text.Length);
@@ -172,7 +184,9 @@ public partial class MainView
             return null;
 
         var prefix = text[start..caret];
-        return prefix.IndexOfAny(['*', '?', '"', ':']) < 0 ? new ActiveTag(start, end, prefix) : null;
+        // These sites name their tags as "artist:name"; elsewhere a colon starts a search filter.
+        var hasNamespaces = site.Engine is BooruEngine.Hitomi or BooruEngine.Nhentai or BooruEngine.Pixiv;
+        return prefix.IndexOfAny(['*', '?', '"']) < 0 && (hasNamespaces || !prefix.Contains(':')) ? new ActiveTag(start, end, prefix) : null;
     }
 
     private void DismissTagSuggestions()

@@ -2,6 +2,7 @@
 using Android.Content.PM;
 using Android.OS;
 using System;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Android;
 using KinoshitaProductions.BooruNav.ViewModels;
@@ -20,6 +21,7 @@ public class MainActivity : AvaloniaMainActivity
 {
     private static WeakReference<MainActivity>? _current;
     private bool _resumed;
+    private PixivLoginDialog? _pixivLogin;
     internal static bool IsForeground { get; private set; }
     internal static event Action<bool>? ForegroundChanged;
 
@@ -45,6 +47,32 @@ public class MainActivity : AvaloniaMainActivity
         IsForeground = false;
         ForegroundChanged?.Invoke(false);
         base.OnPause();
+    }
+
+    protected override void OnDestroy()
+    {
+        _pixivLogin?.Dismiss();
+        base.OnDestroy();
+    }
+
+    internal static async Task<string?> SignInToPixivAsync()
+    {
+        if (_current is null || !_current.TryGetTarget(out var activity) || !activity._resumed ||
+            activity.IsFinishing || activity.IsDestroyed || activity._pixivLogin is not null)
+            return null;
+
+        using var dialog = new PixivLoginDialog(activity);
+        activity._pixivLogin = dialog;
+        try
+        {
+            return await dialog.OpenAsync();
+        }
+        finally
+        {
+            if (dialog.IsShowing)
+                dialog.Dismiss();
+            activity._pixivLogin = null;
+        }
     }
 
     internal static void RequestDownloadNotificationPermission()

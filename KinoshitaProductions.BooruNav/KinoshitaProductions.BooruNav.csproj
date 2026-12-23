@@ -8,6 +8,13 @@
   
   <ItemGroup>
     <AvaloniaResource Include="Assets\**" />
+    <EmbeddedResource Include="Boorus\popular-tags.txt" LogicalName="popular-tags.txt" />
+    <EmbeddedResource Include="Boorus\tag-names.txt" LogicalName="tag-names.txt" />
+    <EmbeddedResource Include="Boorus\tag-spellings.txt" LogicalName="tag-spellings.txt" />
+    <EmbeddedResource Include="Boorus\tag-kinds.txt" LogicalName="tag-kinds.txt" />
+    <InternalsVisibleTo Include="KinoshitaProductions.BooruNav.UnitTests" />
+    <InternalsVisibleTo Include="KinoshitaProductions.BooruNav.UiTests" />
+    <InternalsVisibleTo Include="BooruLuma.Mcp" />
   </ItemGroup>
 
   <ItemGroup>

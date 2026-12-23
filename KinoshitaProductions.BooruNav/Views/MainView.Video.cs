@@ -107,6 +107,11 @@ public partial class MainView
             UpdatePreviewFocus();
         if (e.PropertyName == nameof(MainViewModel.SelectedMedia))
             _ = UpdatePreviewVideoAsync();
+        if (e.PropertyName == nameof(MainViewModel.ShowOriginal) && _previewModel is { ShowOriginal: true, SelectedMedia.IsVideo: true })
+        {
+            _videoUri = null;
+            _ = UpdatePreviewVideoAsync();
+        }
         if (e.PropertyName == nameof(MainViewModel.VideoVolume))
             QueuePreviewVolume();
     }
@@ -193,7 +198,8 @@ public partial class MainView
             RefreshPreviewVideoSurface();
             UpdatePreviewAudioControls();
             ShowPreviewVideoState(loading);
-            await session.StartAsync(model.SelectedMedia!, _videoMuted ? 0 : model.VideoVolume);
+            var selected = model.SelectedMedia!;
+            await session.StartAsync(model.ShowOriginal ? selected with { VideoPreview = null } : selected, _videoMuted ? 0 : model.VideoVolume);
         }
         catch (Exception error)
         {
@@ -367,7 +373,8 @@ public partial class MainView
             !DownloadHistoryOverlay.IsVisible && !SearchLibraryOverlay.IsVisible && !TagBlocksOverlay.IsVisible &&
             !CopiesOverlay.IsVisible;
         PreviewVideoSurface.IsVisible = show;
-        PreviewPoster.IsVisible = !show;
+        // The Android surface is transparent until its first frame, so the cover fills the wait.
+        PreviewPoster.IsVisible = !show || _videoPhase == VideoPlaybackPhase.Loading;
     }
 
     private void SetPreviewPlayLabel(string key)

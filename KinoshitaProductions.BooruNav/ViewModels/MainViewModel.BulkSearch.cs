@@ -14,6 +14,9 @@ public partial class MainViewModel
     {
         await InitializeTagBlocksAsync();
         var ratings = ContentRatings.GetSelection(site);
+        // The order does not change what a full download saves, and Gelbooru stops ordered searches early.
+        // On Pixiv it is a filter.
+        query = await BuildServerQueryAsync(site, query, PopularFirst && site.Engine == BooruEngine.Pixiv, token);
         var items = BulkMediaDownload.FromSearch((cursor, cancellation) => site.Engine == BooruEngine.Nozomi
             ? _client.SearchForDownloadAsync(query, cursor, 48, cancellation)
             : _remote!.SearchAsync(site, query, cursor, 60, ratings, cancellation), token, retry, ResolveAlbumAsync);

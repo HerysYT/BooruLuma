@@ -23,7 +23,8 @@
   <data name="Gallery_ClearSearch" xml:space="preserve"><value>Limpar tags</value></data>
   <data name="Gallery_ClearSearchShortcut" xml:space="preserve"><value>Limpar tags (Ctrl+Z para desfazer)</value></data>
   <data name="Gallery_TagCategoryArtist" xml:space="preserve"><value>Artista</value></data>
-  <data name="Gallery_TagCategoryMetadata" xml:space="preserve"><value>Metadados</value></data>
+  <data name="Gallery_TagCategoryMetadata" xml:space="preserve"><value>Mídia e formato</value></data>
+  <data name="Pixiv_PostNeedsLogin" xml:space="preserve"><value>O Pixiv só mostra esta imagem para contas conectadas. Entre na sua conta (ou entre de novo) e confira se ela permite esse conteúdo.</value></data>
   <data name="Gallery_TagCategoryCopyright" xml:space="preserve"><value>Obra</value></data>
   <data name="Gallery_TagCategoryCharacter" xml:space="preserve"><value>Personagem</value></data>
   <data name="Gallery_TagCategoryGeneral" xml:space="preserve"><value>Geral</value></data>
@@ -54,8 +55,12 @@
   <data name="Mobile_PreviousMedia" xml:space="preserve"><value>Mídia anterior deste post</value></data>
   <data name="Mobile_NextMedia" xml:space="preserve"><value>Próxima mídia deste post</value></data>
   <data name="Gallery_LoadingPosts" xml:space="preserve"><value>Carregando posts…</value></data>
+  <data name="Gallery_Reconnecting" xml:space="preserve"><value>O site não respondeu. Tentando de novo…</value></data>
   <data name="Gallery_LoadingImage" xml:space="preserve"><value>Carregando imagem…</value></data>
   <data name="Gallery_ImageUnavailable" xml:space="preserve"><value>Imagem indisponível</value></data>
+  <data name="Gallery_Searching" xml:space="preserve"><value>Procurando… {0} posts verificados até agora.</value></data>
+  <data name="Gallery_Corrected" xml:space="preserve"><value>Nada encontrado para “{0}”. Mostrando “{1}”.</value></data>
+  <data name="Gallery_TooManyTags" xml:space="preserve"><value>Este site limita quantas tags uma busca pode usar sem conta paga. Remova uma e tente de novo.</value></data>
   <data name="Gallery_Empty" xml:space="preserve"><value>Nenhum post encontrado.</value></data>
   <data name="Gallery_NoPostsOnPage" xml:space="preserve"><value>Nenhum resultado nesta página.</value></data>
   <data name="Gallery_Aspect" xml:space="preserve"><value>Proporção</value></data>
@@ -76,6 +81,7 @@
   <data name="Gallery_Video" xml:space="preserve"><value>Vídeo</value></data>
   <data name="Gallery_PlayVideo" xml:space="preserve"><value>Reproduzir vídeo</value></data>
   <data name="Gallery_OpenImage" xml:space="preserve"><value>Ver imagem</value></data>
+  <data name="Gallery_ViewOriginal" xml:space="preserve"><value>Ver original</value></data>
   <data name="Gallery_OpenPost" xml:space="preserve"><value>Abrir no site</value></data>
   <data name="Booru_Select" xml:space="preserve"><value>Escolher booru</value></data>
   <data name="Booru_Add" xml:space="preserve"><value>Adicionar booru</value></data>
@@ -257,7 +263,21 @@
   <data name="DownloadHistory_Summary" xml:space="preserve"><value>{0} salvos · {1} ignorados · {2} falharam</value></data>
   <data name="Booru_NozomiContentNotice" xml:space="preserve"><value>O Nozomi pode exibir conteúdo adulto. O filtro de classificação não está disponível para esse site.</value></data>
   <data name="Booru_HitomiContentNotice" xml:space="preserve"><value>O Hitomi pode exibir conteúdo adulto. O filtro de classificação não está disponível para esse site. Cada capa abre as páginas do álbum.</value></data>
-  <data name="Booru_PixivNotice" xml:space="preserve"><value>Busque obras públicas para todas as idades por tag ou cole o link da obra. Toque na capa para abrir as páginas.</value></data>
+  <data name="Booru_PixivNotice" xml:space="preserve"><value>Busque por tag ou cole o link de uma obra. Ao entrar, você pode ver as classificações permitidas nas configurações de exibição da sua conta Pixiv.</value></data>
+  <data name="Pixiv_Account" xml:space="preserve"><value>Conta Pixiv</value></data>
+  <data name="Pixiv_Guest" xml:space="preserve"><value>Navegando como visitante.</value></data>
+  <data name="Pixiv_Connected" xml:space="preserve"><value>Sessão do Pixiv salva.</value></data>
+  <data name="Pixiv_Login" xml:space="preserve"><value>Entrar no Pixiv</value></data>
+  <data name="Pixiv_SwitchAccount" xml:space="preserve"><value>Trocar conta</value></data>
+  <data name="Pixiv_Disconnect" xml:space="preserve"><value>Desconectar</value></data>
+  <data name="Pixiv_Connect" xml:space="preserve"><value>Conectar</value></data>
+  <data name="Pixiv_LoginHint" xml:space="preserve"><value>Entre com sua conta do Pixiv na página oficial. Depois, toque em Conectar.</value></data>
+  <data name="Pixiv_LoginRequired" xml:space="preserve"><value>Entre na página oficial do Pixiv e tente conectar novamente.</value></data>
+  <data name="Pixiv_LoginFailed" xml:space="preserve"><value>Não foi possível conectar ao Pixiv. Tente novamente.</value></data>
+  <data name="Pixiv_WebViewUnavailable" xml:space="preserve"><value>Não foi possível abrir a janela de login do Pixiv.</value></data>
+  <data name="Pixiv_CheckingLogin" xml:space="preserve"><value>Verificando a sessão do Pixiv…</value></data>
+  <data name="Pixiv_SaveLogin" xml:space="preserve"><value>Salve para usar esta conta na galeria.</value></data>
+  <data name="Pixiv_SaveLogout" xml:space="preserve"><value>Salve para navegar como visitante.</value></data>
   <data name="Booru_NhentaiContentNotice" xml:space="preserve"><value>O nhentai.net pode exibir conteúdo adulto e não oferece filtro de classificação no app. Cada capa abre as páginas do álbum. A chave de API é opcional e pode ser informada em Credenciais da API.</value></data>
   <data name="Album_Loading" xml:space="preserve"><value>Carregando páginas do álbum…</value></data>
   <data name="Album_LoadFailed" xml:space="preserve"><value>Não foi possível carregar as páginas do álbum. Tente novamente.</value></data>
@@ -289,4 +309,15 @@
 <data name="DownloadHistory_Files" xml:space="preserve"><value>Arquivos salvos</value></data>
 <data name="DownloadHistory_Skipped" xml:space="preserve"><value>Já baixado</value></data>
 <data name="DownloadHistory_Recovered" xml:space="preserve"><value>Parte do histórico anterior não pôde ser lida. Uma cópia foi preservada e os novos downloads podem ser registrados.</value></data>
+  <data name="Gallery_SimilarTags" xml:space="preserve"><value>Nenhum post encontrado. Tags parecidas: {0}</value></data>
+  <data name="Pixiv_ArtistUnavailable" xml:space="preserve"><value>A conta deste artista não está mais disponível no Pixiv.</value></data>
+  <data name="DownloadHistory_FileMissing" xml:space="preserve"><value>Arquivo não encontrado na pasta de downloads atual.</value></data>
+  <data name="DownloadHistory_OpenFailed" xml:space="preserve"><value>Nenhum aplicativo conseguiu abrir este arquivo.</value></data>
+  <data name="DownloadHistory_Open" xml:space="preserve"><value>Abrir {0}</value></data>
+  <data name="DownloadHistory_Short" xml:space="preserve"><value>Downloads</value></data>
+  <data name="Gallery_Order" xml:space="preserve"><value>Ordem</value></data>
+  <data name="Gallery_PopularFirst" xml:space="preserve"><value>Mais populares primeiro</value></data>
+  <data name="Gallery_PopularOnly" xml:space="preserve"><value>Só obras populares</value></data>
+  <data name="Gallery_RelatedTags" xml:space="preserve"><value>Combina com {0}</value></data>
+  <data name="Gallery_TooManyTagsPopular" xml:space="preserve"><value>Este site conta a ordem por popularidade como uma tag e limita as tags da busca gratuita. Remova uma tag ou desligue Mais populares primeiro.</value></data>
 </root>

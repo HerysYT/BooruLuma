@@ -31,7 +31,7 @@ public partial class MainViewModel
         _postPageOffsets.Clear();
         _gallerySession = saved ?? new GallerySession(ActiveSite.Id, _activeQuery, AspectFilter: (int)AspectFilter)
         {
-            GroupDuplicates = GroupDuplicates
+            GroupDuplicates = GroupDuplicates, PopularFirst = PopularFirst
         };
         if (saved is null) QueueSessionSave();
     }
@@ -58,7 +58,9 @@ public partial class MainViewModel
         AspectFilter = (GalleryAspectFilter)saved.AspectFilter;
         // Duplicate grouping was removed from the UI (Herys, 13/12/2026): an old saved "on" must not come back.
         GroupDuplicates = false;
+        PopularFirst = saved.PopularFirst;
         OnPropertyChanged(nameof(AspectFilter));
+        OnPropertyChanged(nameof(PopularFirst));
         NotifyDuplicateFilter();
         // Capture the expected generation before starting I/O: a synchronous handler can release
         // a waiting continuation as soon as the first request starts.
@@ -143,7 +145,7 @@ public partial class MainViewModel
             .Count(tile => _postPageOffsets.GetValueOrDefault(SearchAnchorPost(tile).Id, -1) == page);
         var next = _gallerySession with { PageOffset = page, PostId = post.Id, IndexInPage = pageIndex,
             RowFraction = Math.Clamp(rowFraction, 0, 0.999999), AspectFilter = (int)AspectFilter,
-            GroupDuplicates = GroupDuplicates };
+            GroupDuplicates = GroupDuplicates, PopularFirst = PopularFirst };
         if (_gallerySession == next) return;
         _gallerySession = next;
         QueueSessionSave();

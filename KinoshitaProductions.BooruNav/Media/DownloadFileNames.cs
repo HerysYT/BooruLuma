@@ -71,6 +71,10 @@ public static class DownloadFileNames
         name.StartsWith(HitomiAlbumPrefix, StringComparison.OrdinalIgnoreCase) ||
         name.StartsWith(PixivAlbumPrefix, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The post an album folder belongs to: "123" for "pixiv.net-123" or "hitomi.la-123 title".</summary>
+    internal static string? AlbumId(string folder) => IsAlbumFolder(folder)
+        ? folder[(folder.IndexOf('-', StringComparison.Ordinal) + 1)..].Split(' ')[0] : null;
+
     internal static IEnumerable<string> Candidates(NozomiPost post, NozomiMedia media, int? mediaNumber)
     {
         var canonical = Canonical(post, media, mediaNumber);
@@ -113,6 +117,8 @@ public static class DownloadFileNames
             Trace.TraceWarning("Unable to close a download folder item: {0}", error.GetType().Name);
         }
     }
+
+    internal static bool IsVideo(string fileName) => IsMediaExtension(Path.GetExtension(fileName).ToLowerInvariant(), isVideo: true);
 
     private static bool IsMediaExtension(string extension, bool isVideo) => isVideo
         ? extension is ".mp4" or ".webm" or ".m4v" or ".mov" or ".mkv" or ".avi" or ".ogv"
@@ -171,6 +177,41 @@ public sealed class DownloadFolderFiles
                     }
             return files;
         }, token);
+
+    /// <summary>Opens the saved files with these names, including the ones inside album subfolders.</summary>
+    public static Task<IReadOnlyDictionary<string, IStorageFile>> FindAsync(IStorageFolder folder,
+        IReadOnlyCollection<string> names, CancellationToken token) => Task.Run(async () =>
+    {
+        var found = new Dictionary<string, IStorageFile>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            await FindItemsAsync(folder, names.ToHashSet(StringComparer.OrdinalIgnoreCase), found, albums: true, token)
+                .ConfigureAwait(false);
+            return (IReadOnlyDictionary<string, IStorageFile>)found;
+        }
+        catch
+        {
+            foreach (var file in found.Values) DownloadFileNames.Release(file);
+            throw;
+        }
+    }, token);
+
+    private static async Task FindItemsAsync(IStorageFolder folder, HashSet<string> names,
+        Dictionary<string, IStorageFile> found, bool albums, CancellationToken token)
+    {
+        await foreach (var item in folder.GetItemsAsync().WithCancellation(token).ConfigureAwait(false))
+        {
+            if (item is IStorageFile file && names.Contains(file.Name) && found.TryAdd(file.Name, file))
+                continue;
+            try
+            {
+                if (albums && item is IStorageFolder album && DownloadFileNames.AlbumId(album.Name) is { } id &&
+                    names.Any(name => name.Contains("-" + id + "-", StringComparison.Ordinal) || name.Contains("-" + id + ".", StringComparison.Ordinal)))
+                    await FindItemsAsync(album, names, found, albums: false, token).ConfigureAwait(false);
+            }
+            finally { DownloadFileNames.Release(item); }
+        }
+    }
 
     public static Task<DownloadFolderFiles> ReadAsync(IStorageFolder folder, string? localPath,
         CancellationToken token)

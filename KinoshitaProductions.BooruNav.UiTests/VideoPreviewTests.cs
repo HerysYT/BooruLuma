@@ -256,6 +256,45 @@ public class VideoPreviewTests
         while (!ready()) await Task.Delay(10, limit.Token);
     }
 
+    [AvaloniaFact]
+    public void Video_starts_with_the_light_copy_and_switches_to_the_original_when_asked()
+    {
+        var previousFactory = VideoPlayback.CreateSession;
+        var sessions = new List<FakeSession>();
+        VideoPlayback.CreateSession = () =>
+        {
+            sessions.Add(new FakeSession());
+            return sessions[^1];
+        };
+        using var client = new NozomiClient();
+        var model = new MainViewModel(client, LocalizationService.Instance);
+        var view = new MainView { DataContext = model };
+        var window = new Window { Width = 800, Height = 650, Content = view };
+        window.Show();
+        try
+        {
+            var video = Video(1);
+            var light = new VideoPreview(new Uri("https://media.example.invalid/1-480.mp4"), 640, 480);
+            model.ShowPreview(video with { MediaItems = [video.MediaItems[0] with { HasOriginal = true, VideoPreview = light }] });
+            Dispatcher.UIThread.RunJobs();
+            sessions.Single().Media!.VideoPreview.ShouldBe(light);
+            var button = view.FindControl<Button>("ViewOriginalVideoButton").ShouldNotBeNull();
+            button.IsVisible.ShouldBeTrue();
+
+            button.Command!.Execute(null);
+            Dispatcher.UIThread.RunJobs();
+            sessions.Count.ShouldBe(2);
+            sessions[0].Disposed.ShouldBeTrue();
+            sessions[1].Media!.VideoPreview.ShouldBeNull();
+            button.IsVisible.ShouldBeFalse();
+        }
+        finally
+        {
+            window.Close();
+            VideoPlayback.CreateSession = previousFactory;
+        }
+    }
+
     private static NozomiPost Video(uint id)
     {
         var thumbnail = new Uri("fixture://gallery/thumbnail.webp");
@@ -273,6 +312,14 @@ public class VideoPreviewTests
         public bool Muted => Volume == 0;
         public bool Paused { get; private set; }
         public bool Disposed { get; private set; }
+
+        public NozomiMedia? Media { get; private set; }
+
+        public Task StartAsync(NozomiMedia media, int volume)
+        {
+            Media = media;
+            return StartAsync(media.MediaUrl, volume);
+        }
 
         public Task StartAsync(Uri source, int volume)
         {

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -26,6 +27,11 @@ public sealed class BooruAuthenticationException : Exception
 public sealed partial class RemoteBooruClient(HttpClient client)
 {
     private const int MaximumPayloadBytes = 8 * 1024 * 1024;
+    private const int GelbooruMaximumOffset = 1000;
+    private const string RecentOnly = " age:<1month";
+    private readonly ConcurrentDictionary<string, bool> _slowOrders = new(StringComparer.Ordinal);
+    // The lowest post id on the last page before each depth limit, by search, page size and page.
+    private readonly ConcurrentDictionary<(string Query, int PageSize, int Page), uint> _deepPageIds = new();
 
     public Task<NozomiPage> SearchAsync(BooruSite site, string query, int page, int pageSize,
         CancellationToken cancellationToken = default) =>
@@ -91,6 +97,26 @@ public sealed partial class RemoteBooruClient(HttpClient client)
         var filteredQuery = postId is { } id && site.Engine == BooruEngine.Danbooru
             ? "id:" + id.ToString(CultureInfo.InvariantCulture)
             : ContentRatings.Apply(site, query, selection);
+        string searchedQuery = filteredQuery;
+        if (_slowOrders.ContainsKey(searchedQuery))
+            filteredQuery += RecentOnly;
+        // Gelbooru stops answering about 1,000 posts into a search. From there on, ask for the ids below the last one shown.
+        int hopPages = postId is null && site.Engine == BooruEngine.Dapi && BooruSite.KnownFor(baseUri) == BooruSite.Gelbooru &&
+            !filteredQuery.Split(' ').Any(term => term.TrimStart('-').StartsWith("sort:", StringComparison.OrdinalIgnoreCase) ||
+                term.TrimStart('-').StartsWith("id:", StringComparison.OrdinalIgnoreCase))
+            ? GelbooruMaximumOffset / pageSize + 1 : int.MaxValue;
+        int sitePage = page % hopPages;
+        int skippedPages = page - sitePage;
+        if (skippedPages > 0)
+        {
+            var edge = (searchedQuery, pageSize, skippedPages - 1);
+            // The gallery can reopen in the middle of a search, before the previous pages were read.
+            if (!_deepPageIds.ContainsKey(edge))
+                await SearchCoreAsync(site, query, skippedPages - 1, pageSize, selection, null, cancellationToken).ConfigureAwait(false);
+            if (!_deepPageIds.TryGetValue(edge, out var lastId))
+                return new NozomiPage([], page + 1, false, null);
+            filteredQuery = FormattableString.Invariant($"{filteredQuery} id:<{lastId}").TrimStart();
+        }
 
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         deadline.CancelAfter(TimeSpan.FromSeconds(40));
@@ -104,7 +130,7 @@ public sealed partial class RemoteBooruClient(HttpClient client)
         {
             endpoint = "index.php";
             parameters.AddRange([new("page", "dapi"), new("s", "post"), new("q", "index"),
-                new("json", "1"), new("pid", page.ToString(CultureInfo.InvariantCulture))]);
+                new("json", "1"), new("pid", sitePage.ToString(CultureInfo.InvariantCulture))]);
             if (postId.HasValue)
                 parameters.Add(new("id", postId.Value.ToString(CultureInfo.InvariantCulture)));
             if (hasUser)
@@ -135,6 +161,11 @@ public sealed partial class RemoteBooruClient(HttpClient client)
             throw new BooruAuthenticationException();
         if ((int)response.StatusCode is >= 300 and < 400)
             throw new InvalidDataException("O site redirecionou a API. Atualize o cadastro com a URL HTTPS oficial de destino.");
+        // Danbooru gives up on ordering its largest tags ("1girl order:score"), but orders their last month.
+        if (response.StatusCode == HttpStatusCode.InternalServerError && site.Engine == BooruEngine.Danbooru &&
+            searchedQuery.Contains("order:score", StringComparison.OrdinalIgnoreCase) &&
+            !searchedQuery.Contains("age:", StringComparison.OrdinalIgnoreCase) && _slowOrders.TryAdd(searchedQuery, true))
+            return await SearchCoreAsync(site, query, page, pageSize, selection, postId, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
         {
             var retryAfter = response.Headers.RetryAfter;
@@ -143,8 +174,14 @@ public sealed partial class RemoteBooruClient(HttpClient client)
         }
         byte[] bytes = await ReadPayloadAsync(response.Content, deadline.Token).ConfigureAwait(false);
         string text = Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF', ' ', '\r', '\n', '\t');
+        // Safebooru and similar sites send an empty body, not an empty list, when no post matches.
+        if (text.Length == 0 && site.Engine == BooruEngine.Dapi)
+            return new NozomiPage([], page + 1, false, 0);
         if (text.Length == 0)
             throw new InvalidDataException("O site devolveu uma resposta vazia para a API.");
+        // "Too deep! Pull it back some." is the end of what the site shows, not a failure.
+        if (text.Length < 300 && text.Contains("too deep", StringComparison.OrdinalIgnoreCase))
+            return new NozomiPage([], page + 1, false, null);
 
         (List<Dictionary<string, string>> Rows, int? Total) result;
         try
@@ -176,8 +213,19 @@ public sealed partial class RemoteBooruClient(HttpClient client)
         int? total = result.Total;
         if (total is null && response.Headers.TryGetValues("X-Total-Count", out var totals))
             total = ParseCount(totals.FirstOrDefault());
+        if (skippedPages > 0 && total is { } remaining)
+            total = (int)Math.Min(int.MaxValue, (long)skippedPages * pageSize + remaining);
         bool hasMore = result.Rows.Count > 0 && (total is { } count
             ? (long)(page + 1) * pageSize < count : result.Rows.Count == pageSize);
+        if (sitePage == hopPages - 1)
+        {
+            var rowIds = result.Rows.Select(row => uint.TryParse(row.GetValueOrDefault("id"), NumberStyles.None,
+                CultureInfo.InvariantCulture, out var rowId) ? rowId : 0).Where(rowId => rowId > 0).ToArray();
+            if (_deepPageIds.Count > 200)
+                _deepPageIds.Clear();
+            if (rowIds.Length > 0)
+                _deepPageIds[(searchedQuery, pageSize, page)] = rowIds.Min();
+        }
         return new NozomiPage(posts, page + 1, hasMore, total);
     }
 
@@ -404,6 +452,9 @@ public sealed partial class RemoteBooruClient(HttpClient client)
     private static void AddVideoPreviewFields(JsonElement post, Dictionary<string, string> row)
     {
         long bestArea = 0;
+        bool bestIsLight = false;
+        // Up to 720p starts sooner; the original stays one tap away.
+        static bool IsLight(int width, int height) => Math.Max(width, height) <= 1280 && Math.Min(width, height) <= 720;
         void Consider(JsonElement variant)
         {
             int width = ParseCount(JsonString(variant, "width")) ?? 0;
@@ -413,7 +464,10 @@ public sealed partial class RemoteBooruClient(HttpClient client)
             if (variant.TryGetProperty("urls", out var urls) && urls.ValueKind == JsonValueKind.Array)
                 address = urls.EnumerateArray().Where(url => url.ValueKind == JsonValueKind.String)
                     .Select(url => url.GetString()).FirstOrDefault(url => url is not null && IsVideoAddress(url));
-            if (address is null || !IsVideoAddress(address) || (long)width * height <= bestArea) return;
+            if (address is null || !IsVideoAddress(address)) return;
+            bool light = IsLight(width, height);
+            if (light == bestIsLight ? (long)width * height <= bestArea : bestIsLight) return;
+            bestIsLight = light;
             bestArea = (long)width * height;
             row["video_preview_url"] = address;
             row["video_preview_width"] = width.ToString(CultureInfo.InvariantCulture);
@@ -427,6 +481,13 @@ public sealed partial class RemoteBooruClient(HttpClient client)
                 foreach (var alternative in alternatives.EnumerateObject())
                     if (alternative.Value.ValueKind == JsonValueKind.Object) Consider(alternative.Value);
         }
+        // Current e621 format: files.video.variants (other codecs) and files.video.samples (smaller sizes).
+        if (post.TryGetProperty("files", out var files) && files.ValueKind == JsonValueKind.Object &&
+            files.TryGetProperty("video", out var video) && video.ValueKind == JsonValueKind.Object)
+            foreach (var group in new[] { "samples", "variants" })
+                if (video.TryGetProperty(group, out var copies) && copies.ValueKind == JsonValueKind.Object)
+                    foreach (var copy in copies.EnumerateObject())
+                        if (copy.Value.ValueKind == JsonValueKind.Object) Consider(copy.Value);
         if (post.TryGetProperty("media_asset", out var asset) && asset.ValueKind == JsonValueKind.Object &&
             asset.TryGetProperty("variants", out var variants) && variants.ValueKind == JsonValueKind.Array)
             foreach (var variant in variants.EnumerateArray())

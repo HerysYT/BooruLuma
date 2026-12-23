@@ -295,7 +295,7 @@ public class MobilePreviewTests
             var tags = view.FindControl<ItemsControl>("PreviewTags").ShouldNotBeNull();
             var chips = tags.GetVisualDescendants().OfType<Button>().Where(button => button.Classes.Contains("tag")).ToArray();
             chips.Select(chip => chip.DataContext.ShouldBeOfType<PostTagViewModel>().Name)
-                .ShouldBe(["artist_name", "highres", "blue_sky"]);
+                .ShouldBe(["artist_name", "blue_sky", "highres"]);
             chips.Select(chip => chip.Foreground).Distinct().Count().ShouldBe(3);
 
             // Finish the unchanged tag draft before exercising the image swipe surface.

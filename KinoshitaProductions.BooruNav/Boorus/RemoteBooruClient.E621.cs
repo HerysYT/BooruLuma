@@ -22,6 +22,7 @@ public sealed partial class RemoteBooruClient
     // below the documented two requests per second hard limit.
     private static readonly SemaphoreSlim E621RequestGate = new(1, 1);
     private static long _lastE621Request;
+    internal const string E621UserAgent = "BooruLuma/1.0 (https://github.com/HerysYT/BooruLuma)";
 
     private async Task<NozomiPage> SearchE621Async(BooruSite site, string query, int page, int pageSize,
         uint? postId, ContentRatingFilter ratings, CancellationToken token)
@@ -38,14 +39,14 @@ public sealed partial class RemoteBooruClient
             throw new BooruAuthenticationException();
 
         var endpoint = postId is { } id
-            ? FormattableString.Invariant($"posts/{id}.json")
-            : FormattableString.Invariant($"posts.json?limit={pageSize}&page={page + 1}&tags={Uri.EscapeDataString(ContentRatings.Apply(site, query, ratings))}");
+            ? FormattableString.Invariant($"posts/{id}.json?mode=extended")
+            : FormattableString.Invariant($"posts.json?mode=extended&limit={pageSize}&page={page + 1}&tags={Uri.EscapeDataString(ContentRatings.Apply(site, query, ratings))}");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(40));
         token = deadline.Token;
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(official.BaseUri, endpoint));
         request.Headers.Accept.ParseAdd("application/json");
-        request.Headers.UserAgent.ParseAdd("BooruLuma/1.0 (https://github.com/HerysYT/BooruLuma)");
+        request.Headers.UserAgent.ParseAdd(E621UserAgent);
         request.Headers.Referrer = official.BaseUri;
         if (hasUser)
             request.Headers.Authorization = new AuthenticationHeaderValue("Basic",
@@ -97,6 +98,12 @@ public sealed partial class RemoteBooruClient
 
     private async Task<HttpResponseMessage> SendE621Async(HttpRequestMessage request, CancellationToken token)
     {
+        await WaitE621TurnAsync(token).ConfigureAwait(false);
+        return await SendAsync(request, token).ConfigureAwait(false);
+    }
+
+    internal static async Task WaitE621TurnAsync(CancellationToken token)
+    {
         await E621RequestGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -106,7 +113,6 @@ public sealed partial class RemoteBooruClient
                 if (remaining > TimeSpan.Zero) await Task.Delay(remaining, token).ConfigureAwait(false);
             }
             _lastE621Request = Stopwatch.GetTimestamp();
-            return await SendAsync(request, token).ConfigureAwait(false);
         }
         finally { E621RequestGate.Release(); }
     }
@@ -149,6 +155,9 @@ public sealed partial class RemoteBooruClient
             Set(kind + "_url", E621MediaUrl(modern
                 ? JsonString(media, "jpg") ?? JsonString(media, "webp") : JsonString(media, "url")));
         }
+        AddVideoPreviewFields(item, fields);
+        if (fields.TryGetValue("video_preview_url", out var light) && E621MediaUrl(light) is null)
+            fields.Remove("video_preview_url");
         if (item.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Object)
         {
             var all = new List<string>();
@@ -162,6 +171,9 @@ public sealed partial class RemoteBooruClient
             }
             Set("tags", string.Join(" ", all));
         }
+        else if (tags.ValueKind == JsonValueKind.Array)
+            // The short form of the API lists every tag without its category.
+            Set("tags", string.Join(" ", tags.EnumerateArray().Where(tag => tag.ValueKind == JsonValueKind.String).Select(tag => tag.GetString())));
         return ParsePost(site, site.BaseUri, fields);
     }
 

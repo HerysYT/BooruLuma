@@ -13,7 +13,10 @@ sealed class Program
     public static void Main(string[] args)
     {
         if (OperatingSystem.IsWindows())
+        {
             VideoPlayback.CreateSession = () => new DesktopVideoSession();
+            App.SignInToPixiv = DesktopPixivLogin.ShowAsync;
+        }
 
         BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

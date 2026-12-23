@@ -45,6 +45,45 @@ public sealed class TagBlockTests : IDisposable
         state.GetRules("allowed").ShouldAllBe(rule => rule.Mode == TagRuleMode.Disabled);
     }
 
+    [Theory]
+    [InlineData("-big_ass", "big-ass", true)]
+    [InlineData("-bigass", "Big_Ass", true)]
+    [InlineData("-big_ass", "big_ass_(male)", false)]
+    [InlineData("-9-29", "929", false)]
+    [InlineData("-^_^", "^^", false)]
+    [InlineData("-some_artist", "artist:Some_Artist", true)]
+    [InlineData("-d-art", "artist:dart", false)]
+    [InlineData("-blue-moon", "bluemoon", false)]
+    [InlineData("-artist:some_artist", "some_artist", false)]
+    [InlineData("-zero", "re:zero", false)]
+    [InlineData("+big_ass", "bigass", false)]
+    [InlineData("+big_ass", "ass", true)]
+    public void Rules_apply_to_every_spelling_of_the_tag(string rule, string tag, bool blocked) =>
+        new TagBlockState(TagBlockState.ParseRules(rule), new Dictionary<string, TagRule[]>())
+            .IsBlocked(Post(1, "x") with { Tags = [tag] }).ShouldBe(blocked);
+
+    [Fact]
+    public void Author_known_only_by_name_can_be_blocked_and_keeps_blocked_after_an_event_notice()
+    {
+        var state = new TagBlockState(TagBlockState.ParseRules("-artist:blue_painter"), new Dictionary<string, TagRule[]>());
+        var post = Post(1, "x") with { Tags = ["landscape"], Artist = "Blue Painter" };
+        post.ArtistTag.ShouldBe("artist:blue_painter");
+        state.IsBlocked(post).ShouldBeTrue();
+        state.IsBlocked(post with { Artist = "Blue Painter＠C107 day 2" }).ShouldBeTrue();
+        state.IsBlocked(post with { Artist = "Red Painter" }).ShouldBeFalse();
+        state.IsBlocked(post with { Artist = null }).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void Nhentai_receives_the_blocked_tags_because_its_list_has_none()
+    {
+        string[] blocked = ["artist:some_name", "tag:rain", "plain", "series:other"];
+        RemoteBooruClient.ExcludeNhentaiTags("", blocked).ShouldBe("-artist:some_name -tag:rain");
+        RemoteBooruClient.ExcludeNhentaiTags("landscape", blocked).ShouldBe("landscape -artist:some_name -tag:rain");
+        RemoteBooruClient.ExcludeNhentaiTags("177013", blocked).ShouldBe("177013");
+        RemoteBooruClient.ExcludeNhentaiTags("landscape", []).ShouldBe("landscape");
+    }
+
     [Fact]
     public void Rule_input_normalizes_signs_and_rejects_invalid_modes_before_filtering()
     {
@@ -223,7 +262,7 @@ public sealed class TagBlockTests : IDisposable
         using var nozomi = new NozomiClient();
         using var source = new SparsePages(blockAll);
         using var http = new HttpClient(source);
-        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http));
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http)) { PageScanLimit = 32 };
         await model.SaveBlockedTagsAsync("bara", model.ActiveSite.Id, "");
 
         await model.SearchAsync();

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using KinoshitaProductions.BooruNav.Boorus;
@@ -5,10 +6,16 @@ using KinoshitaProductions.BooruNav.Localization;
 
 namespace KinoshitaProductions.BooruNav.ViewModels;
 
-public sealed partial class PostTagViewModel(string name, TagCategory category) : ObservableObject
+public sealed record PostTagGroup(string Title, IReadOnlyList<PostTagViewModel> Tags);
+
+public sealed partial class PostTagViewModel(string name, TagCategory category, string? translation = null) : ObservableObject
 {
     public string Name { get; } = name;
+    /// <summary>The tag as the site writes it, followed by its English name when it has one.</summary>
+    public string Label { get; init; } = string.IsNullOrWhiteSpace(translation) ? name : name + " · " + translation;
     public TagCategory Category { get; } = category;
+    /// <summary>False for a name that the site cannot search, only block.</summary>
+    public bool CanInclude { get; init; } = true;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsNeutral), nameof(IsIncluded), nameof(IsBlocked), nameof(FilterLabel))]

@@ -19,10 +19,13 @@ public sealed partial class RemoteBooruClient
     private string? _hitomiCachedQuery;
     private uint[] _hitomiCachedIds = [];
     private DateTimeOffset _hitomiIndexLoadedAt;
+    // Every album, the most read in the last year first.
+    private const string HitomiPopularIndex = "popular/year-all.nozomi";
 
     private async Task<(uint[] Ids, bool HasMore, int? Total)> ReadHitomiIdsAsync(
         string query, int page, int pageSize, CancellationToken token)
     {
+        var popular = PopularOrder.Take(ref query);
         var terms = (query ?? "").ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Distinct(StringComparer.Ordinal).ToArray();
         if (terms.Length > 8 || terms.Any(term => term.Length > 200 || term is "-" || term.Contains('/')))
@@ -30,11 +33,11 @@ public sealed partial class RemoteBooruClient
 
         long offset = (long)page * pageSize;
         if (terms.Length == 0)
-            return await ReadHitomiIndexRangeAsync("index-all.nozomi", offset, pageSize, token).ConfigureAwait(false);
-        if (terms.Length == 1 && !terms[0].StartsWith('-') && HitomiNamespacePath(terms[0]) is { } path)
+            return await ReadHitomiIndexRangeAsync(popular ? HitomiPopularIndex : "index-all.nozomi", offset, pageSize, token).ConfigureAwait(false);
+        if (!popular && terms.Length == 1 && !terms[0].StartsWith('-') && HitomiNamespacePath(terms[0]) is { } path)
             return await ReadHitomiIndexRangeAsync(path, offset, pageSize, token).ConfigureAwait(false);
 
-        var normalized = string.Join(' ', terms);
+        var normalized = string.Join(' ', terms) + (popular ? " " + PopularOrder.Term : "");
         await _hitomiIndexGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -79,6 +82,12 @@ public sealed partial class RemoteBooruClient
                     var removed = ids.ToHashSet();
                     matching = matching.Where(id => !removed.Contains(id)).ToArray();
                 }
+                if (popular)
+                {
+                    var wanted = matching.ToHashSet();
+                    matching = (await ReadHitomiWholeIndexAsync(HitomiPopularIndex, token).ConfigureAwait(false))
+                        .Where(wanted.Contains).Concat(matching).ToArray();
+                }
                 token.ThrowIfCancellationRequested();
                 _hitomiCachedIds = matching.Distinct().ToArray();
                 _hitomiCachedQuery = normalized;
@@ -105,7 +114,9 @@ public sealed partial class RemoteBooruClient
         {
             "language" => "index-" + escaped + ".nozomi",
             "female" or "male" => "tag/" + area + ":" + escaped + "-all.nozomi",
-            "artist" or "group" or "parody" or "character" or "type" or "tag" =>
+            // The site shows parodies but stores them as series.
+            "parody" => "series/" + escaped + "-all.nozomi",
+            "artist" or "group" or "series" or "character" or "type" or "tag" =>
                 area + "/" + escaped + "-all.nozomi",
             _ => throw new ArgumentException("Este filtro de busca do Hitomi não é suportado.")
         };

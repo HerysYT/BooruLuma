@@ -7,6 +7,7 @@ using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KinoshitaProductions.BooruNav.Boorus;
+using KinoshitaProductions.BooruNav.Media;
 using KinoshitaProductions.BooruNav.Nozomi;
 
 namespace KinoshitaProductions.BooruNav.ViewModels;
@@ -23,6 +24,14 @@ public partial class MainViewModel
     [NotifyPropertyChangedFor(nameof(ShowAlbumStatus))]
     private bool _albumLoadFailed;
 
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AlbumErrorText))]
+    private bool _albumNeedsLogin;
+
+    private Uri? _albumCover;
+
+    public string AlbumErrorText => _text.Get(AlbumNeedsLogin ? "Pixiv_PostNeedsLogin" : "Album_LoadFailed");
+
     public bool ShowAlbumStatus => IsLoadingAlbum || AlbumLoadFailed;
 
     [RelayCommand]
@@ -34,10 +43,11 @@ public partial class MainViewModel
         using var request = new CancellationTokenSource();
         _albumRequest = request;
         AlbumLoadFailed = false;
+        AlbumNeedsLogin = false;
         IsLoadingAlbum = true;
         try
         {
-            var album = await ResolveAlbumAsync(cover, request.Token);
+            var album = await DownloadRetry.KeepTryingAsync(token => ResolveAlbumAsync(cover, token), RetryDelays, null, request.Token);
             if (_albumRequest != request || !ReferenceEquals(SelectedPost, cover))
                 return;
             if (IsPostBlocked(album))
@@ -46,6 +56,7 @@ public partial class MainViewModel
                 ActionMessage = _text.Get("TagBlocks_PostBlocked");
                 return;
             }
+            _albumCover = cover.PreviewUrl;
             ApplyPreview(album);
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
@@ -54,6 +65,7 @@ public partial class MainViewModel
             if (_albumRequest == request)
             {
                 Trace.TraceWarning("Unable to load album pages: {0}", error.GetType().Name);
+                AlbumNeedsLogin = error is BooruAuthenticationException;
                 AlbumLoadFailed = true;
             }
         }

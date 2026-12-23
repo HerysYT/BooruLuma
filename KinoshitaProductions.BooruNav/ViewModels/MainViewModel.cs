@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.Linq;
+using System.Net;
+using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -19,12 +21,16 @@ public partial class MainViewModel : ViewModelBase
 {
     private readonly NozomiClient _client;
     private readonly ILocalizationService _text;
+    private readonly BooruTagClient? _tags;
     private readonly List<GalleryTile> _tiles = new();
     private readonly List<GalleryTile> _visibleSearchTiles = new();
     private readonly List<GalleryTile> _visibleFavoriteTiles = new();
     private readonly HashSet<uint> _seen = new();
     private CancellationTokenSource? _request;
     private string _activeQuery = "";
+    // What is sent to the site for _activeQuery. Kept for the whole search so that its pages stay aligned.
+    private string? _serverQuery;
+    private bool _queryWasCorrected;
     private string _searchStatus;
     private int _nextOffset;
     private int _mediaIndex;
@@ -34,8 +40,9 @@ public partial class MainViewModel : ViewModelBase
     public MainViewModel(NozomiClient client, ILocalizationService text, FavoriteStore? favorites = null,
         RemoteBooruClient? remote = null, BooruCatalogStore? catalog = null, TagBlockStore? tagBlocks = null,
         SearchLibraryStore? searchLibrary = null, VideoPreferencesStore? videoPreferences = null,
-        GallerySessionStore? gallerySession = null)
+        GallerySessionStore? gallerySession = null, BooruTagClient? tags = null)
     {
+        _tags = tags;
         _client = client;
         _text = text;
         _favorites = favorites;
@@ -88,22 +95,96 @@ public partial class MainViewModel : ViewModelBase
     {
         get
         {
-            if (SelectedMedia is not { } media)
-                return null;
-            var isGif = !media.IsVideo && (media.Extension.TrimStart('.').Equals("gif", StringComparison.OrdinalIgnoreCase) ||
-                media.MediaUrl.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase));
-            return new ImageRequest(isGif ? media.MediaUrl : media.PreviewUrl, media.ThumbnailUrl,
-                media.Width, media.Height, AnimateGif: !media.IsVideo);
+            if (SelectedMedia is not { } media) return null;
+            var preview = PreviewRequest(media);
+            return ShowOriginal && !media.IsVideo
+                ? new ImageRequest(media.MediaUrl, preview.Url, media.Width, media.Height,
+                    AnimateGif: Ugoira.Is(media.MediaUrl), IsOriginal: true)
+                : _mediaIndex == 0 ? preview with { Replaces = _albumCover } : preview;
         }
+    }
+
+    /// <summary>True after the reader asks for the full file. Every newly opened media starts with its light preview.</summary>
+    [ObservableProperty] private bool _showOriginal;
+
+    public bool CanShowOriginal => !ShowOriginal && SelectedPost is { NeedsAlbumDetails: false } &&
+        SelectedMedia is { HasOriginal: true } media &&
+        (media.IsVideo ? media.VideoPreview is { } light && light.Url != media.MediaUrl : PreviewRequest(media).Url != media.MediaUrl);
+    public bool CanShowOriginalImage => CanShowOriginal && SelectedMedia is { IsVideo: false };
+    public bool CanShowOriginalVideo => CanShowOriginal && CanPlayVideo;
+
+    partial void OnShowOriginalChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanShowOriginalImage));
+        OnPropertyChanged(nameof(CanShowOriginalVideo));
+        if (value)
+            OnPropertyChanged(nameof(SelectedPreview));
+    }
+
+    [RelayCommand]
+    private void ViewOriginal() => ShowOriginal = CanShowOriginal || ShowOriginal;
+
+    /// <summary>The open media, the next album pages and the neighbouring posts, in the order to download them.</summary>
+    public IReadOnlyList<Uri> PreviewsToLoad
+    {
+        get
+        {
+            if (SelectedPost is not { } post) return [];
+            // Large GIF originals and videos wait until the reader opens them.
+            var neighbours = new[] { 1, -1, 2 }
+                .Select(step => _selectedTileIndex < 0 ? null : VisibleTiles.ElementAtOrDefault(_selectedTileIndex + step)?.Post)
+                .Where(near => near is not null)
+                .Select(near => (Media: near!.MediaItems[0], Request: PreviewRequest(near.MediaItems[0])))
+                .Where(near => !near.Media.IsVideo && near.Request.Url == near.Media.PreviewUrl && !Ugoira.Is(near.Request.Url))
+                .Select(near => near.Request.Url);
+            return post.MediaItems.Skip(_mediaIndex).Take(4).Where(media => !media.IsVideo)
+                .Select(media => PreviewRequest(media).Url).Concat(neighbours).Distinct().ToArray();
+        }
+    }
+
+    private static ImageRequest PreviewRequest(NozomiMedia media)
+    {
+        var isGif = !media.IsVideo && (media.Extension.TrimStart('.').Equals("gif", StringComparison.OrdinalIgnoreCase) ||
+            media.MediaUrl.AbsolutePath.EndsWith(".gif", StringComparison.OrdinalIgnoreCase));
+        return new ImageRequest(isGif ? media.MediaUrl : media.PreviewUrl, media.ThumbnailUrl,
+            media.Width, media.Height, AnimateGif: !media.IsVideo);
+    }
+
+    /// <summary>Pages read before asking to continue when local filters hide every post.</summary>
+    internal int PageScanLimit { get; init; } = 200;
+    // A reopened gallery fills in the background, so it stops sooner and lets the reader go back a page.
+    private const int RestoredPageScanLimit = 32;
+    private bool _isRestoredSearch;
+    private string? _correctionMessage;
+    internal TimeSpan[] RetryDelays { get; init; } = DownloadRetry.PatientDelays;
+
+    // An empty result describes the submitted search, not the one being typed now.
+    partial void OnQueryChanged(string? value)
+    {
+        if (!IsLoading && _searchStatus == _text.Get("Gallery_Empty") && (value?.Trim() ?? "") != _activeQuery)
+            SetSearchStatus(_text.Get("Gallery_Ready"));
     }
 
     public Task SearchAsync() => SearchCoreAsync(null);
 
-    private async Task SearchCoreAsync(GallerySession? saved)
+    /// <summary>True while this same search waits for its first posts. Starting it again would only discard the progress.</summary>
+    public bool IsAlreadySearching => IsLoading && _seen.Count == 0 && _activeQuery == (Query?.Trim() ?? "");
+
+    private async Task SearchCoreAsync(GallerySession? saved, bool corrected = false)
     {
+        _queryWasCorrected = corrected;
+        _isRestoredSearch = saved is not null;
+        // The "nothing found, showing X" notice belongs to the previous search only.
+        if (!corrected && _correctionMessage is not null)
+        {
+            if (ActionMessage == _correctionMessage)
+                ActionMessage = null;
+            _correctionMessage = null;
+        }
         ClearBulkSelection();
         CancelPending();
         _activeQuery = Query?.Trim() ?? "";
+        _serverQuery = null;
         BeginGallerySession(saved);
         _nextOffset = saved?.PageOffset ?? 0;
         _firstOffset = _nextOffset;
@@ -142,6 +223,7 @@ public partial class MainViewModel : ViewModelBase
         if (!CanShowMore || _request is not null)
             return;
 
+        string? correctedQuery = null;
         using var request = new CancellationTokenSource();
         _request = request;
         PageScanPaused = false;
@@ -156,18 +238,23 @@ public partial class MainViewModel : ViewModelBase
             if (_request != request) return;
             var site = ActiveSite;
             var ratings = ContentRatings.GetSelection(site);
+            var query = _serverQuery ?? await BuildServerQueryAsync(site, _activeQuery, PopularFirst, request.Token);
+            if (_request != request) return;
+            _serverQuery = query;
             var initialVisibleCount = _visibleSearchTiles.Count;
             var repeatedPages = 0;
             // Fill a useful batch even when server pages are mostly hidden by local filters.
             // Restoring an anchor reads its own page first, preserving the saved position.
-            var pageLimit = IsRestoringGallery ? 1 : 32;
+            var pageLimit = IsRestoringGallery ? 1 : PageScanLimit;
             for (var checkedPages = 0; checkedPages < pageLimit; checkedPages++)
             {
                 request.Token.ThrowIfCancellationRequested();
                 var offset = _nextOffset;
-                var page = site.Engine == BooruEngine.Nozomi
-                    ? await _client.SearchAsync(_activeQuery, offset, _activeQuery.Length > 0 ? 64 : offset == 0 ? 30 : 48, request.Token)
-                    : await (_remote ?? throw new InvalidOperationException()).SearchAsync(site, _activeQuery, offset, 30, ratings, request.Token);
+                var page = await DownloadRetry.KeepTryingAsync(token => site.Engine == BooruEngine.Nozomi
+                    ? _client.SearchAsync(query, offset, query.Length > 0 ? 64 : offset == 0 ? 30 : 48, token)
+                    : (_remote ?? throw new InvalidOperationException())
+                        .SearchAsync(site, query, offset, 30, ratings, token), RetryDelays,
+                    () => { if (_request == request) SetSearchStatus(_text.Get("Gallery_Reconnecting")); }, request.Token);
                 if (_request != request) return;
 
                 var seenCount = _seen.Count;
@@ -190,24 +277,59 @@ public partial class MainViewModel : ViewModelBase
                 UpdateSearchResultsStatus();
                 if (!HasMore || !CanShowMore || _visibleSearchTiles.Count - initialVisibleCount >= 30)
                     break;
-                if (repeatedPages >= 2 || checkedPages + 1 == pageLimit)
+                // The first few results do not end the scan: keep going until the batch is useful.
+                if (repeatedPages >= 2 || checkedPages + 1 >= (_isRestoredSearch && _visibleSearchTiles.Count > 0
+                    ? Math.Min(pageLimit, RestoredPageScanLimit) : pageLimit))
                 {
                     PageScanPaused = !IsRestoringGallery;
                     break;
                 }
+                if (_visibleSearchTiles.Count == 0)
+                    SetSearchStatus(string.Format(_text.CurrentLanguage, _text.Get("Gallery_Searching"), _seen.Count));
                 // Give input/rendering a turn and pace requests even for cached synchronous pages.
                 await Task.Delay(100, request.Token);
                 if (_request != request) return;
             }
+            if (!HasMore && _seen.Count == 0 && _activeQuery.Length > 0 && !_queryWasCorrected && !IsRestoringGallery)
+            {
+                // Not final yet: do not claim that nothing exists while a similar tag is being looked up.
+                SetSearchStatus(_text.Get("Gallery_LoadingPosts"));
+                IReadOnlyList<string> similar;
+                (correctedQuery, similar) = await FindOtherTagsAsync(site, request.Token);
+                if (_request == request && correctedQuery is null)
+                {
+                    UpdateSearchResultsStatus();
+                    if (similar.Count > 0)
+                        SetSearchStatus(string.Format(_text.CurrentLanguage, _text.Get("Gallery_SimilarTags"), string.Join(", ", similar)));
+                }
+            }
         }
         catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (HttpRequestException error) when (error.StatusCode == HttpStatusCode.UnprocessableEntity && ActiveSite.Engine == BooruEngine.Danbooru)
+        {
+            if (_request == request)
+            {
+                HasMore = false;
+                SetSearchStatus(_text.Get(PopularFirst ? "Gallery_TooManyTagsPopular" : "Gallery_TooManyTags"));
+            }
+        }
+        catch (PixivArtistUnavailableException)
+        {
+            if (_request == request)
+            {
+                HasMore = false;
+                SetSearchStatus(_text.Get("Pixiv_ArtistUnavailable"));
+            }
+        }
         catch (BooruAuthenticationException)
         {
             if (_request == request)
             {
                 RequiresCredentials = true;
                 HasMore = false;
-                SetSearchStatus(string.Format(_text.CurrentLanguage, _text.Get("Booru_SignInRequired"), ActiveSite.Name));
+                SetSearchStatus(ActiveSite.Engine == BooruEngine.Pixiv
+                    ? _text.Get("Pixiv_LoginRequired")
+                    : string.Format(_text.CurrentLanguage, _text.Get("Booru_SignInRequired"), ActiveSite.Name));
             }
         }
         catch (Exception ex)
@@ -226,6 +348,42 @@ public partial class MainViewModel : ViewModelBase
                 _request = null;
                 IsLoading = false;
             }
+            else
+                correctedQuery = null;
+        }
+
+        // Do not replace what is being typed for the next search.
+        if (correctedQuery is not null && (Query?.Trim() ?? "") == _activeQuery)
+        {
+            var original = _activeQuery;
+            Query = correctedQuery;
+            ActionMessage = _correctionMessage =
+                string.Format(_text.CurrentLanguage, _text.Get("Gallery_Corrected"), original, correctedQuery);
+            await SearchCoreAsync(null, corrected: true);
+        }
+    }
+
+    private async Task<string> BuildServerQueryAsync(BooruSite site, string query, bool popularFirst, CancellationToken token)
+    {
+        query = site.Engine == BooruEngine.Nhentai
+            ? RemoteBooruClient.ExcludeNhentaiTags(query, _tagBlockState.GetEffectiveNegativeTags(site.Id))
+            : _tags is null || query.Length == 0 ? query : await _tags.ExpandQueryAsync(site, query, token);
+        return popularFirst ? PopularOrder.Apply(site, query) : query;
+    }
+
+    private async Task<(string? Corrected, IReadOnlyList<string> Similar)> FindOtherTagsAsync(BooruSite site, CancellationToken token)
+    {
+        if (_tags is null)
+            return (null, []);
+        try
+        {
+            return await _tags.CorrectQueryAsync(site, _activeQuery, token) is { } corrected
+                ? (corrected, []) : (null, await _tags.SimilarAsync(site, _activeQuery, token));
+        }
+        catch (Exception error) when (!token.IsCancellationRequested)
+        {
+            Trace.TraceWarning("Unable to look up similar tags: {0}", error.GetType().Name);
+            return (null, []);
         }
     }
 
@@ -361,6 +519,7 @@ public partial class MainViewModel : ViewModelBase
     private void SelectMedia(int index)
     {
         _mediaIndex = index;
+        ShowOriginal = false;
         SelectedMedia = SelectedPost?.MediaItems.ElementAtOrDefault(index);
         NotifySelectedDownloadState();
         OnPropertyChanged(nameof(HasSelection));
@@ -373,6 +532,8 @@ public partial class MainViewModel : ViewModelBase
         OnPropertyChanged(nameof(HasNextMedia));
         OnPropertyChanged(nameof(CanPlayVideo));
         OnPropertyChanged(nameof(CanOpenImage));
+        OnPropertyChanged(nameof(CanShowOriginalImage));
+        OnPropertyChanged(nameof(CanShowOriginalVideo));
         OnPropertyChanged(nameof(HasMediaDetails));
         OnPropertyChanged(nameof(MediaDetails));
         NotifyFavoriteSelection();

@@ -68,6 +68,23 @@ public sealed class PostTagFilterTests : IDisposable
     }
 
     [Fact]
+    public async Task Freeing_one_spelling_keeps_the_rule_for_the_others()
+    {
+        var store = new TagBlockStore(StorePath);
+        await store.SaveRulesAsync([], "site", [new("big_ass", TagRuleMode.Negative)], Token);
+        using var client = new NozomiClient();
+        var model = new MainViewModel(client, LocalizationService.Instance, tagBlocks: store);
+        await model.InitializeTagBlocksAsync();
+        model.GetPostTagFilter("site", "bigass").ShouldBe(PostTagFilterMode.Block);
+
+        await model.ApplyPostTagFiltersAsync("site", new Dictionary<string, PostTagFilterMode> { ["bigass"] = PostTagFilterMode.Neutral });
+
+        model.GetPostTagFilter("site", "bigass").ShouldBe(PostTagFilterMode.Neutral);
+        model.GetPostTagFilter("site", "big_ass").ShouldBe(PostTagFilterMode.Block);
+        model.GetPostTagFilter("site", "big-ass").ShouldBe(PostTagFilterMode.Block);
+    }
+
+    [Fact]
     public async Task Include_and_neutral_override_inherited_blocks_only_for_the_post_site()
     {
         var store = new TagBlockStore(StorePath);

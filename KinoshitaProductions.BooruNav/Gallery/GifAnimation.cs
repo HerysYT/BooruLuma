@@ -7,8 +7,15 @@ using SkiaSharp;
 
 namespace KinoshitaProductions.BooruNav.Gallery;
 
+internal abstract class FrameAnimation : IDisposable
+{
+    public abstract TimeSpan CurrentDelay { get; }
+    public abstract Bitmap DecodeNext();
+    public abstract void Dispose();
+}
+
 /// <summary>Decodes one frame at a time. The full-size working bitmap keeps the previous frame for compositing.</summary>
-internal sealed class GifAnimation : IDisposable
+internal sealed class GifAnimation : FrameAnimation
 {
     private const int MaximumPixels = 16 * 1024 * 1024;
     private const int MaximumFrames = 10_000;
@@ -68,9 +75,9 @@ internal sealed class GifAnimation : IDisposable
         return null;
     }
 
-    public TimeSpan CurrentDelay => TimeSpan.FromMilliseconds(_frames[_index].Duration < 20 ? 100 : _frames[_index].Duration);
+    public override TimeSpan CurrentDelay => TimeSpan.FromMilliseconds(_frames[_index].Duration < 20 ? 100 : _frames[_index].Duration);
 
-    public Bitmap DecodeNext()
+    public override Bitmap DecodeNext()
     {
         var next = (_index + 1) % _frames.Length;
         var required = _frames[next].RequiredFrame;
@@ -94,7 +101,7 @@ internal sealed class GifAnimation : IDisposable
         return bitmap;
     }
 
-    public void Dispose()
+    public override void Dispose()
     {
         _scaled?.Dispose();
         _pixels.Dispose();

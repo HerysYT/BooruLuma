@@ -37,11 +37,32 @@ public sealed record NozomiPost(uint Id, IReadOnlyList<NozomiMedia> MediaItems, 
     // Album name from gallery sites such as Hitomi.la; names the download folder.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; init; }
+    // Author name from sites that do not publish it as a tag, such as Pixiv.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Artist { get; init; }
+    /// <summary>The author's account, which finds all of their posts even after a change of name.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public uint? ArtistId { get; init; }
+    /// <summary>The author as a tag that can be searched or blocked. Pixiv artists append event notices after an "@", which change often.</summary>
+    [JsonIgnore]
+    public string? ArtistTag
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(Artist)) return null;
+            var name = Artist.Split('@', '＠')[0];
+            return "artist:" + string.Join('_', (string.IsNullOrWhiteSpace(name) ? Artist : name)
+                .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+        }
+    }
     // Booru parent/child family (parent_id, or own id when has_children): moderators link versions of one image.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public uint? FamilyId { get; init; }
     public ContentRating Rating { get; init; } = ContentRating.Unknown;
     public IReadOnlyDictionary<string, TagCategory> TagCategories { get; init; } = new Dictionary<string, TagCategory>();
+    // English names of tags written in another language, such as on Pixiv.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? TagTranslations { get; init; }
     public Uri ThumbnailUrl => MediaItems[0].ThumbnailUrl;
     public Uri PreviewUrl => MediaItems[0].PreviewUrl;
     public Uri MediaUrl => MediaItems[0].MediaUrl;

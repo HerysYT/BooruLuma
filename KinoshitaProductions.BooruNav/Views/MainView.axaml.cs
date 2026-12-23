@@ -40,6 +40,7 @@ public partial class MainView : UserControl
         TagPopup.PlacementTarget = SearchBox;
         InitializeRatingPicker();
         InitializePreviewVideoControls();
+        PreviewZoom.Image = PreviewPoster;
         AddHandler(KeyDownEvent, OnViewKeyDown, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, (_, _) => _heldTileButton = null, RoutingStrategies.Tunnel);
         SearchBox.PropertyChanged += (_, args) =>
@@ -245,8 +246,10 @@ public partial class MainView : UserControl
         if (Gallery is not { } model)
             return;
 
-        ++_tabChange;
         DismissTagSuggestions();
+        if (model.IsAlreadySearching)
+            return;
+        ++_tabChange;
         if (Classes.Contains("mobile") && SearchBox.IsFocused)
             GalleryScroll.Focus();
         CancelThumbnailPrefetch();
@@ -315,6 +318,8 @@ public partial class MainView : UserControl
         if (e.PropertyName is nameof(MainViewModel.SelectedTagItems) or nameof(MainViewModel.ActiveBlockedTagCount) &&
             sender is MainViewModel model)
             RefreshPostTagModes(model);
+        if (e.PropertyName == nameof(MainViewModel.SelectedPreview) && sender is MainViewModel opened)
+            SchedulePreviewPrefetch(opened);
         if (_paginationModel is { IsLoading: false } &&
             e.PropertyName is nameof(MainViewModel.IsLoading) or nameof(MainViewModel.IsFavoritesView) or
                 nameof(MainViewModel.AspectFilter) or nameof(MainViewModel.GroupDuplicates) or nameof(MainViewModel.IsRestoringGallery))
@@ -414,14 +419,14 @@ public partial class MainView : UserControl
         Grid.SetColumn(GalleryNav, wrapToolbar ? 0 : 1);
         Grid.SetColumnSpan(GalleryNav, wrapToolbar ? 2 : 1);
         Grid.SetRow(SourceBar, phone ? 0 : wrapToolbar ? 2 : 1);
-        SourceBar.ColumnDefinitions = new ColumnDefinitions(compact ? "*,Auto,Auto" : "Auto,Auto,Auto,*");
+        SourceBar.ColumnDefinitions = new ColumnDefinitions(compact ? "*,Auto,Auto,Auto" : "Auto,Auto,Auto,Auto,*");
         SourceBar.RowDefinitions = new RowDefinitions(compact ? "Auto,Auto" : "Auto");
         BooruSelector.Width = compact ? double.NaN : 158;
         foreach (var tools in new Control[] { SearchTools, FavoriteTools })
         {
             Grid.SetRow(tools, compact ? 1 : 0);
-            Grid.SetColumn(tools, compact ? 0 : 3);
-            Grid.SetColumnSpan(tools, compact ? 3 : 1);
+            Grid.SetColumn(tools, compact ? 0 : 4);
+            Grid.SetColumnSpan(tools, compact ? 4 : 1);
         }
         SearchTools.ColumnDefinitions = new ColumnDefinitions(phone ? "*,Auto,Auto,Auto" : "*,Auto,Auto");
         Grid.SetRow(BulkSelectionBar, phone ? 5 : 2);
@@ -532,7 +537,7 @@ public partial class MainView : UserControl
         var swipe = _previewSwipe;
         _previewSwipe = default;
         var distance = Math.Abs(swipe.X);
-        if (distance < 36 || distance < Math.Abs(swipe.Y) * 1.4 || Gallery is not { HasSelection: true } model)
+        if (PreviewZoom.IsPinching || PreviewPoster.IsZoomed || distance < 36 || distance < Math.Abs(swipe.Y) * 1.4 || Gallery is not { HasSelection: true } model)
             return;
 
         // Avalonia reports content movement, which is opposite to finger movement.
@@ -542,6 +547,20 @@ public partial class MainView : UserControl
             model.PreviousMediaCommand.Execute(null);
         else
             MovePreview(swipe.X > 0 ? 1 : -1);
+        e.Handled = true;
+    }
+
+    private void OnPreviewDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        // Two quick taps on "View original" or "Retry" are not a zoom.
+        if ((e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is null)
+            PreviewPoster.ToggleZoom(e.GetPosition(PreviewPoster));
+    }
+
+    private void OnPreviewWheel(object? sender, PointerWheelEventArgs e)
+    {
+        if (!PreviewPoster.CanZoom || e.Delta.Y == 0) return;
+        PreviewPoster.ZoomAt(e.GetPosition(PreviewPoster), Math.Pow(1.25, e.Delta.Y));
         e.Handled = true;
     }
 
@@ -561,6 +580,12 @@ public partial class MainView : UserControl
     {
         if (e.Handled)
             return;
+        if (_mobileBooruEditor is { } editor)
+        {
+            // The Android back button closes the editor instead of leaving the app.
+            e.Handled = editor.TrySetResult(null);
+            return;
+        }
         if (TryCloseGalleryPopup())
         {
             e.Handled = true;
@@ -714,6 +739,7 @@ public partial class MainView : UserControl
         ObserveDownloadFolderRefresh(null);
         DismissTagSuggestions();
         CancelThumbnailPrefetch();
+        CancelPreviewPrefetch();
         if (App.BackgroundDownloads is null)
             CancelDownloadQueue();
         Gallery?.CancelPending();

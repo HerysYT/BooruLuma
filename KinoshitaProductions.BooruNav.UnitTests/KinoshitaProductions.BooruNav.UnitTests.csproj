@@ -7,6 +7,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\KinoshitaProductions.BooruNav\KinoshitaProductions.BooruNav.csproj" />
+    <ProjectReference Include="..\KinoshitaProductions.BooruNav.Mcp\KinoshitaProductions.BooruNav.Mcp.csproj" />
   </ItemGroup>
 
 </Project>

@@ -12,6 +12,13 @@ public sealed class DownloadFolderStoreTests : IDisposable
     private const string AndroidBookmark = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FBooru%E3%81%A1%E3%82%83%E3%82%93";
     private string StorePath => Path.Combine(_directory, "download-folder.txt");
 
+    [Theory]
+    [InlineData("pixiv.net-123", "123")]
+    [InlineData("hitomi.la-456 A title", "456")]
+    [InlineData("Holiday-789", null)]
+    public void Album_folders_tell_the_post_they_belong_to(string folder, string? id) =>
+        DownloadFileNames.AlbumId(folder).ShouldBe(id);
+
     [Fact]
     public async Task Content_folder_grant_round_trips_across_store_instances()
     {

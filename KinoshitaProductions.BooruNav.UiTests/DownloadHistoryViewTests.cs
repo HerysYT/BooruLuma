@@ -1,8 +1,11 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless.XUnit;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using KinoshitaProductions.BooruNav.Localization;
 using KinoshitaProductions.BooruNav.Media;
 using KinoshitaProductions.BooruNav.Views;
 using Shouldly;
@@ -12,6 +15,42 @@ namespace KinoshitaProductions.BooruNav.UiTests;
 
 public sealed class DownloadHistoryViewTests
 {
+    [AvaloniaFact]
+    public async Task Saved_files_are_listed_as_buttons_and_a_missing_one_is_explained()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "BooruLuma-History-UI-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var store = new DownloadHistoryStore(Path.Combine(directory, "history.json"));
+        await store.AppendAsync(new DownloadHistoryEntry(DateTimeOffset.UtcNow, "Fixture", "failed.png", false, DownloadHistoryOutcome.Failed, 0, 0, 1));
+        await store.AppendAsync(new DownloadHistoryEntry(DateTimeOffset.UtcNow, "Fixture", "clip.mp4", false, DownloadHistoryOutcome.Succeeded, 1, 0, 0));
+        string[] requested = [];
+        var history = new DownloadHistoryView();
+        var window = new Window { Width = 400, Height = 700, Content = history };
+        window.Show();
+        try
+        {
+            await history.ShowAsync(store, (names, _) =>
+            {
+                requested = [.. names];
+                return Task.FromResult<IReadOnlyDictionary<string, IStorageFile>>(new Dictionary<string, IStorageFile>());
+            }, _ => Task.FromResult(true));
+            window.UpdateLayout();
+            requested.ShouldContain("clip.mp4");
+            var row = history.GetVisualDescendants().OfType<Button>().Single(button => button.Classes.Contains("saved-file"));
+            row.Bounds.Height.ShouldBeGreaterThanOrEqualTo(48);
+            row.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            history.GetVisualDescendants().OfType<TextBlock>()
+                .ShouldContain(block => block.IsVisible && block.Text == LocalizationService.Instance.Get("DownloadHistory_FileMissing"));
+        }
+        finally
+        {
+            history.Close();
+            window.Close();
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
     [AvaloniaTheory]
     [InlineData(320, 480)]
     [InlineData(1100, 760)]

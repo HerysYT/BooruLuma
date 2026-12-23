@@ -73,6 +73,20 @@ public class NozomiClientTests
     }
 
     [Fact]
+    public async Task Spellings_of_one_tag_are_read_together_newest_first()
+    {
+        var handler = new FixtureHandler();
+        handler.Indexes["/nozomi/day_light.nozomi"] = [125, 123];
+        handler.Indexes["/nozomi/daylight.nozomi"] = [126, 123];
+        handler.Indexes["/nozomi/rain-y.nozomi"] = [125];
+        using var http = new HttpClient(handler);
+        using var client = new NozomiClient(http);
+        var token = TestContext.Current.CancellationToken;
+        (await client.SearchAsync("daylight|day_light|day-light", 0, 4, token)).Posts.Select(post => post.Id).ShouldBe(new uint[] { 126, 125, 123 });
+        (await client.SearchAsync("daylight|day_light -rainy|rain-y", 0, 4, token)).Posts.Select(post => post.Id).ShouldBe(new uint[] { 126, 123 });
+    }
+
+    [Fact]
     public async Task Included_and_excluded_tags_keep_the_primary_order_and_resume_cursor()
     {
         var handler = new FixtureHandler();

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http;
 using System.Threading;
 using System.Threading.Tasks;
+using KinoshitaProductions.BooruNav.Gallery;
 
 namespace KinoshitaProductions.BooruNav.Media;
 
@@ -28,6 +29,11 @@ public sealed class MediaDownloader
             throw new ArgumentException("O endereço do arquivo precisa usar HTTP ou HTTPS.", nameof(source));
 
         var destination = ResolveDestination(path);
+        if (Ugoira.Is(source))
+        {
+            await DownloadUgoiraAsync(source, destination, progress, cancellationToken, overwrite).ConfigureAwait(false);
+            return;
+        }
 
         using var request = new HttpRequestMessage(HttpMethod.Get, source);
         request.Headers.AcceptEncoding.ParseAdd("identity");
@@ -51,6 +57,26 @@ public sealed class MediaDownloader
         await using var input = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         await SaveAsync(input, destination, expectedLength, progress, cancellationToken, overwrite, response.Dispose)
             .ConfigureAwait(false);
+    }
+
+    private async Task DownloadUgoiraAsync(Uri source, string destination, IProgress<double?>? progress,
+        CancellationToken token, bool overwrite)
+    {
+        var zip = Path.Combine(Path.GetTempPath(), $"boorunav-{Guid.NewGuid():N}.zip");
+        try
+        {
+            await DownloadAsync(new Uri(source.GetLeftPart(UriPartial.Query)), zip, progress, token).ConfigureAwait(false);
+            progress?.Report(null);
+            var frames = await File.ReadAllBytesAsync(zip, token).ConfigureAwait(false);
+            var animation = await Task.Run(() => Ugoira.ToWebP(frames, Ugoira.Delays(source), token), token).ConfigureAwait(false);
+            using var stream = new MemoryStream(animation, writable: false);
+            await SaveCachedAsync(stream, destination, progress, token, overwrite).ConfigureAwait(false);
+        }
+        finally
+        {
+            try { File.Delete(zip); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     public Task SaveCachedAsync(Stream source, string path, IProgress<double?>? progress = null,

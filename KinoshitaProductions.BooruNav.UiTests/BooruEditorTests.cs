@@ -57,6 +57,28 @@ public class BooruEditorTests
         }
     }
 
+    [AvaloniaTheory]
+    [InlineData(1400)]
+    [InlineData(1100)]
+    [InlineData(600)]
+    public void Toolbar_controls_do_not_cover_each_other(int width)
+    {
+        using var fixture = new EditorFixture(BooruEngine.Dapi);
+        var view = new MainView { DataContext = fixture.CreateModel() };
+        var owner = new Window { Width = width, Height = 760, Content = view };
+        owner.Show();
+        try
+        {
+            owner.UpdateLayout();
+            var bar = view.FindControl<Grid>("SourceBar").ShouldNotBeNull();
+            var areas = bar.Children.Where(child => child.IsVisible).Select(child => child.Bounds).ToArray();
+            areas.Length.ShouldBeGreaterThanOrEqualTo(5);
+            for (var index = 0; index < areas.Length; index++)
+                areas.Skip(index + 1).ShouldAllBe(other => !other.Intersects(areas[index]));
+        }
+        finally { owner.Close(); }
+    }
+
     [AvaloniaFact]
     public async Task Built_in_domain_shows_which_booru_is_already_in_the_list()
     {
@@ -329,6 +351,43 @@ public class BooruEditorTests
         }
     }
 
+    [AvaloniaFact]
+    public async Task Pixiv_login_is_available_in_its_editor_and_saves_after_verification()
+    {
+        using var fixture = new EditorFixture(BooruEngine.Dapi);
+        var model = fixture.CreateModel();
+        var view = new MainView { DataContext = model };
+        var owner = new Window { Width = 950, Height = 740, Content = view };
+        var previousSignIn = App.SignInToPixiv;
+        App.SignInToPixiv = _ => Task.FromResult<string?>("42_synthetic-session");
+        owner.Show();
+        try
+        {
+            var editor = await OpenEditorAsync(view, owner);
+            var address = FindEditorControl<TextBox>(editor, "BooruAddressInput");
+            var login = FindEditorControl<Button>(editor, "PixivLoginButton");
+            var disconnect = FindEditorControl<Button>(editor, "PixivDisconnectButton");
+            address.Text = "pixiv.net";
+            await UntilAsync(() => login.IsEffectivelyVisible);
+            disconnect.IsVisible.ShouldBeFalse();
+            Click(login);
+            await UntilAsync(() => disconnect.IsEffectivelyVisible);
+            FindEditorControl<KinoshitaProductions.BooruNav.Controls.RatingPicker>(editor, "BooruRatingInput")
+                .Selection.ShouldBe(ContentRatingFilter.Safe | ContentRatingFilter.Explicit);
+            FindEditorControl<Expander>(editor, "BooruAuthenticationOptions").IsVisible.ShouldBeFalse();
+            Click(FindEditorControl<Button>(editor, "BooruSaveButton"));
+            await UntilAsync(() => model.ActiveSite.Id == BooruSite.Pixiv.Id && !model.IsLoading);
+            fixture.Transport.Requests.ShouldContain(request => request.Uri.AbsolutePath == "/ajax/user/extra");
+            model.ActiveSite.ApiKey.ShouldBeNull();
+        }
+        finally
+        {
+            App.SignInToPixiv = previousSignIn;
+            foreach (var child in owner.OwnedWindows.ToArray()) child.Close();
+            owner.Close();
+        }
+    }
+
     private static T FindEditorControl<T>(Window editor, string name) where T : Control =>
         editor.GetLogicalDescendants().OfType<T>().Single(control => control.Name == name);
 
@@ -369,7 +428,7 @@ public class BooruEditorTests
         }
 
         public MainViewModel CreateModel() => new(_nozomi, LocalizationService.Instance,
-            remote: new RemoteBooruClient(_http));
+            remote: new RemoteBooruClient(_http)) { RetryDelays = [] };
 
         public void Dispose()
         {
@@ -390,6 +449,16 @@ public class BooruEditorTests
             Requests.Add(new CapturedRequest(uri, request.Headers.Authorization is not null));
             if (uri.Host.EndsWith(".nozomi.la", StringComparison.Ordinal))
                 return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            if (uri.Host == BooruSite.Pixiv.BaseUri.Host)
+            {
+                var pixivResponse = uri.AbsolutePath == "/ajax/user/extra"
+                    ? """{"error":false,"body":{"id":"42"}}"""
+                    : """{"contents":[],"next":0,"rank_total":0}""";
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(pixivResponse, Encoding.UTF8, "application/json")
+                });
+            }
 
             var matchingEndpoint = engine == BooruEngine.Dapi ? uri.AbsolutePath.EndsWith("/index.php", StringComparison.Ordinal)
                 : engine == BooruEngine.Danbooru && uri.AbsolutePath.EndsWith("/posts.json", StringComparison.Ordinal);
