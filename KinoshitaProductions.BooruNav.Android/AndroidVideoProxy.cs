@@ -22,7 +22,12 @@ internal static class AndroidVideoProxy
     private const long MaximumCacheBytes = 512L * 1024 * 1024;
     private const long FreeSpaceReserve = 128L * 1024 * 1024;
     private static readonly SemaphoreSlim ConversionGate = new(1, 1);
-    private static readonly HttpClient Client = new(new MediaRefererHandler(new HttpClientHandler()))
+    private static readonly HttpClient Client = new(new MediaRefererHandler(new SocketsHttpHandler
+    {
+        ConnectTimeout = TimeSpan.FromSeconds(8),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    }))
     {
         Timeout = Timeout.InfiniteTimeSpan
     };

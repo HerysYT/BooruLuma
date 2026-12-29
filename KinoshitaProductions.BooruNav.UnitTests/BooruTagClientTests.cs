@@ -323,6 +323,27 @@ public sealed class BooruTagClientTests
         (await client.SuggestAsync(BooruSite.Hitomi, "series:fate", Token)).Single().Name.ShouldBe("series:fate_grand_order");
     }
 
+    [Theory]
+    // Longer tags with more visits come after the ones with about the same letters.
+    [InlineData("mika", "ミカ,みかつる,見返り美人")]
+    [InlineData("mikq", "ミカ,みかつる")]
+    // Nothing on Pixiv: the character's own name, never a tag that only shares a few letters.
+    [InlineData("r_mika", "rainbow_mika")]
+    public async Task Pixiv_shows_the_tags_with_similar_letters_and_length_first(string typed, string expected)
+    {
+        using var handler = new Handler(typed == "r_mika" ? "{\"candidates\":[]}" : """
+            {"candidates":[{"tag_name":"見返り美人","access_count":"900","tag_translation":"mikaeribijinn"},
+            {"tag_name":"みかつる","access_count":"90","tag_translation":"mikatsuru"},
+            {"tag_name":"ミカ","access_count":"9","tag_translation":"mika"}]}
+            """);
+        using var http = new HttpClient(handler);
+        var found = (await new BooruTagClient(http).SuggestAsync(BooruSite.Pixiv, typed, Token)).Select(tag => tag.Name).ToArray();
+        var names = expected.Split(',');
+        found.Where(names.Contains).ShouldBe(names);
+        found.ShouldNotContain("furude_rika");
+        if (names.Length == 1) found[0].ShouldBe(names[0]);
+    }
+
     [Fact]
     public async Task Pixiv_finds_japanese_tags_by_their_translation()
     {

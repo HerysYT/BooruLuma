@@ -177,12 +177,30 @@ public partial class MainView
 
     private static bool UsesDocumentDownloadFolder => OperatingSystem.IsAndroid() || OperatingSystem.IsIOS();
 
+    // "Downloads/BooruLuma" until another folder is chosen. Phones always ask for a folder.
+    private static async Task<IStorageFolder?> OpenDefaultDownloadFolderAsync(IStorageProvider storage)
+    {
+        const string Name = "BooruLuma";
+        if (UsesDocumentDownloadFolder || await storage.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads) is not { } downloads)
+            return null;
+        try
+        {
+            if (await downloads.GetFolderAsync(Name) is { } existing) return existing;
+            if (await downloads.CreateFolderAsync(Name) is { } created) return created;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Unable to create the download folder: {0}", error.GetType().Name);
+        }
+        return downloads;
+    }
+
     private async Task RestoreDownloadFolderAsync()
     {
         if (Gallery is not { } model || TopLevel.GetTopLevel(this)?.StorageProvider is not { } storage ||
             App.Services?.GetService<DownloadFolderStore>() is not { } store) return;
         using var folder = await store.RestoreAsync(storage) ??
-            (UsesDocumentDownloadFolder ? null : await storage.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads));
+            await OpenDefaultDownloadFolderAsync(storage);
         if (folder is not null && ReferenceEquals(Gallery, model) && _downloadCancellation is null &&
             string.IsNullOrEmpty(model.DownloadFolderName))
             SetDownloadFolder(folder);
@@ -215,8 +233,8 @@ public partial class MainView
     {
         var store = App.Services?.GetService<DownloadFolderStore>();
         var previous = store is null ? null : await store.RestoreAsync(storage);
-        if (!forcePicker && previous is null && !UsesDocumentDownloadFolder)
-            previous = await storage.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads);
+        if (!forcePicker && previous is null)
+            previous = await OpenDefaultDownloadFolderAsync(storage);
         if (!forcePicker && previous is not null)
         {
             SetDownloadFolder(previous);
@@ -264,7 +282,8 @@ public partial class MainView
         _downloadFolder = UsesDocumentDownloadFolder ? null : folder.TryGetLocalPath();
         UseDownloadFolder(folder);
         if (Gallery is not { } model) return;
-        model.DownloadFolderName = folder.Name;
+        // On a computer the name alone does not tell which "Downloads" it is in.
+        model.DownloadFolderName = _downloadFolder ?? folder.Name;
         model.CanShowDownloadFolder = _downloadFolder is not null;
     }
 
@@ -323,7 +342,10 @@ public partial class MainView
         public OriginalMediaUnavailableException() : base("The source did not provide the original media.") { }
     }
 
-    private async void OnShowDownloadFolder(object? sender, RoutedEventArgs e)
+    private async void OnShowDownloadFolder(object? sender, RoutedEventArgs e) =>
+        await ShowDownloadFolderAsync();
+
+    private async Task ShowDownloadFolderAsync()
     {
         if (_downloadFolder is not { } folder || Gallery is not { } model || TopLevel.GetTopLevel(this) is not { } owner)
             return;
@@ -338,5 +360,39 @@ public partial class MainView
             Trace.TraceWarning("Unable to open download folder: {0}", ex.Message);
         }
         model.ActionMessage = LocalizationService.Instance.Get("Library_FolderUnavailable");
+    }
+
+    // Never invokes the folder picker: restores the remembered grant or checks the default desktop folder.
+    private async Task<DownloadedGalleryFolder?> ResolveDownloadedGalleryFolderAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var storage = TopLevel.GetTopLevel(this)?.StorageProvider;
+        if (storage is not null && App.Services?.GetService<DownloadFolderStore>() is { } store)
+        {
+            var saved = await store.RestoreAsync(storage);
+            if (saved is not null)
+            {
+                SetDownloadFolder(saved);
+                return new DownloadedGalleryFolder(saved, UsesDocumentDownloadFolder ? null : saved.TryGetLocalPath());
+            }
+        }
+
+        if (UsesDocumentDownloadFolder)
+            return null;
+
+        if (_downloadFolder is { } current && Directory.Exists(current))
+            return new DownloadedGalleryFolder(null, current);
+
+        if (storage is null)
+            return null;
+
+        using var downloads = await storage.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads);
+        if (downloads is null)
+            return null;
+        var existing = await downloads.GetFolderAsync("BooruLuma");
+        if (existing is null)
+            return null;
+        SetDownloadFolder(existing);
+        return new DownloadedGalleryFolder(existing, existing.TryGetLocalPath());
     }
 }

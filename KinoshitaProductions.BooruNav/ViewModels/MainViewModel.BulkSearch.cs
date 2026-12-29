@@ -13,13 +13,10 @@ public partial class MainViewModel
         DownloadRetry? retry = null)
     {
         await InitializeTagBlocksAsync();
-        var ratings = ContentRatings.GetSelection(site);
-        // The order does not change what a full download saves, and Gelbooru stops ordered searches early.
-        // On Pixiv it is a filter.
-        query = await BuildServerQueryAsync(site, query, PopularFirst && site.Engine == BooruEngine.Pixiv, token);
-        var items = BulkMediaDownload.FromSearch((cursor, cancellation) => site.Engine == BooruEngine.Nozomi
-            ? _client.SearchForDownloadAsync(query, cursor, 48, cancellation)
-            : _remote!.SearchAsync(site, query, cursor, 60, ratings, cancellation), token, retry, ResolveAlbumAsync);
+        var search = await PrepareSearchAsync(site, query, PopularFirst, forBulkDownload: true, token);
+        var pageSize = site.Engine == BooruEngine.Nozomi ? 48 : 60;
+        var items = BulkMediaDownload.FromSearch((cursor, cancellation) => search.ReadPageAsync(cursor, pageSize, cancellation),
+            token, retry, ResolveAlbumAsync);
         // Filter after raw page validation: hidden pages must not disguise repeated server results.
         await foreach (var item in items)
             if (!IsPostBlocked(item.Post))

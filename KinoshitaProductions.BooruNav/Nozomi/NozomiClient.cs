@@ -24,11 +24,9 @@ public sealed class NozomiClient : IDisposable
     private const int MaximumMetadataBytes = 2 * 1024 * 1024;
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
+    private const int MaximumCachedFilters = 6;
     private readonly SemaphoreSlim _searchGate = new(1, 1);
-    private string? _filterQuery;
-    private string _primaryTerm = "";
-    private uint[]? _primaryIds;
-    private readonly List<(uint[] Ids, bool Exclude)> _filters = [];
+    private readonly List<CachedFilter> _filterCache = [];
 
     public NozomiClient(HttpClient? httpClient = null)
     {
@@ -61,17 +59,29 @@ public sealed class NozomiClient : IDisposable
         await _searchGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            string primary = terms.FirstOrDefault(term => !term.StartsWith('-')) ?? "";
-            var filterTerms = terms.Where(term => term != primary).ToArray();
             var filterQuery = string.Join(" ", terms) + (popular ? " " + PopularOrder.Term : "");
-            if (offset == 0 || _filterQuery != filterQuery)
+            CachedFilter? cached = null;
+            if (offset > 0)
             {
-                _filterQuery = null;
-                _primaryTerm = primary;
-                _primaryIds = null;
-                _filters.Clear();
+                var found = _filterCache.FindIndex(entry => entry.Query == filterQuery);
+                if (found >= 0)
+                {
+                    cached = _filterCache[found];
+                    if (found != _filterCache.Count - 1)
+                    {
+                        _filterCache.RemoveAt(found);
+                        _filterCache.Add(cached);
+                    }
+                }
+            }
+            if (cached is null)
+            {
+                string primary = terms.FirstOrDefault(term => !term.StartsWith('-')) ?? "";
+                var filterTerms = terms.Where(term => term != primary).ToArray();
+                uint[]? primaryIds = null;
+                var filters = new List<(uint[] Ids, bool Exclude)>(filterTerms.Length);
                 if (primary.Length > 0)
-                    (_primaryTerm, _primaryIds) = await ReadTagIndexAsync(primary, retryRequests, cancellationToken, popular: popular)
+                    (primary, primaryIds) = await ReadTagIndexAsync(primary, retryRequests, cancellationToken, popular: popular)
                         .ConfigureAwait(false);
                 foreach (string term in filterTerms)
                 {
@@ -81,12 +91,18 @@ public sealed class NozomiClient : IDisposable
                         .ConfigureAwait(false);
                     if (ids is null)
                         throw new InvalidDataException("Não foi possível carregar o índice de uma tag.");
-                    if (_filters.Sum(filter => (long)filter.Ids.Length) + ids.Length > MaximumIndexBytes / 2)
+                    if (filters.Sum(filter => (long)filter.Ids.Length) + ids.Length > MaximumIndexBytes / 2)
                         throw new InvalidDataException("As tags desta busca têm índices muito grandes. Refine a busca.");
                     Array.Sort(ids);
-                    _filters.Add((ids, exclude));
+                    filters.Add((ids, exclude));
                 }
-                _filterQuery = filterQuery;
+                cached = new CachedFilter(filterQuery, primary, primaryIds, filters);
+                _filterCache.RemoveAll(entry => entry.Query == filterQuery);
+                var entryBytes = cached.ByteSize;
+                while (_filterCache.Count > 0 && (_filterCache.Count >= MaximumCachedFilters ||
+                    _filterCache.Sum(entry => entry.ByteSize) + entryBytes > MaximumIndexBytes))
+                    _filterCache.RemoveAt(0);
+                _filterCache.Add(cached);
             }
 
             var posts = new List<NozomiPost>(pageSize);
@@ -97,14 +113,14 @@ public sealed class NozomiClient : IDisposable
             for (int batch = 0; batch < 64 && posts.Count < pageSize && hasMore; batch++)
             {
                 int requested = pageSize - posts.Count;
-                var index = _primaryIds is { } ids
+                var index = cached.PrimaryIds is { } ids
                     ? SliceIndex(ids, cursor, requested)
-                    : await ReadIndexRangeAsync(_primaryTerm, cursor, requested, retryRequests, popular, cancellationToken)
+                    : await ReadIndexRangeAsync(cached.PrimaryTerm, cursor, requested, retryRequests, popular, cancellationToken)
                         .ConfigureAwait(false);
                 totalCount = index.TotalCount;
                 cursor += index.Ids.Length;
                 hasMore = index.HasMore;
-                uint[] matchingIds = index.Ids.Where(id => _filters.All(filter =>
+                uint[] matchingIds = index.Ids.Where(id => cached.Filters.All(filter =>
                     (Array.BinarySearch(filter.Ids, id) >= 0) != filter.Exclude)).Distinct().ToArray();
                 var loaded = new NozomiPost?[matchingIds.Length];
                 await Parallel.ForEachAsync(Enumerable.Range(0, matchingIds.Length),
@@ -114,7 +130,7 @@ public sealed class NozomiClient : IDisposable
                 posts.AddRange(loaded.OfType<NozomiPost>());
                 cancellationToken.ThrowIfCancellationRequested();
             }
-            return new NozomiPage(posts, cursor, hasMore, filterTerms.Length == 0 ? totalCount : null);
+            return new NozomiPage(posts, cursor, hasMore, cached.Filters.Count == 0 ? totalCount : null);
         }
         finally
         {
@@ -395,5 +411,11 @@ public sealed class NozomiClient : IDisposable
     {
         if (_ownsHttp)
             _http.Dispose();
+    }
+
+    private sealed record CachedFilter(string Query, string PrimaryTerm, uint[]? PrimaryIds,
+        IReadOnlyList<(uint[] Ids, bool Exclude)> Filters)
+    {
+        public long ByteSize => ((long)(PrimaryIds?.Length ?? 0) + Filters.Sum(filter => (long)filter.Ids.Length)) * 4L;
     }
 }

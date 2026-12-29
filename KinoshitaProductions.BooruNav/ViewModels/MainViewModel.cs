@@ -25,11 +25,11 @@ public partial class MainViewModel : ViewModelBase
     private readonly List<GalleryTile> _tiles = new();
     private readonly List<GalleryTile> _visibleSearchTiles = new();
     private readonly List<GalleryTile> _visibleFavoriteTiles = new();
-    private readonly HashSet<uint> _seen = new();
+    private readonly HashSet<(string SiteId, uint Id)> _seen = new();
     private CancellationTokenSource? _request;
     private string _activeQuery = "";
-    // What is sent to the site for _activeQuery. Kept for the whole search so that its pages stay aligned.
-    private string? _serverQuery;
+    // Prepared multi-part search for _activeQuery. Kept for the whole search so its pages stay aligned.
+    private MultiSearch? _activeSearch;
     private bool _queryWasCorrected;
     private string _searchStatus;
     private int _nextOffset;
@@ -184,7 +184,7 @@ public partial class MainViewModel : ViewModelBase
         ClearBulkSelection();
         CancelPending();
         _activeQuery = Query?.Trim() ?? "";
-        _serverQuery = null;
+        _activeSearch = null;
         BeginGallerySession(saved);
         _nextOffset = saved?.PageOffset ?? 0;
         _firstOffset = _nextOffset;
@@ -237,10 +237,11 @@ public partial class MainViewModel : ViewModelBase
             await InitializeTagBlocksAsync();
             if (_request != request) return;
             var site = ActiveSite;
-            var ratings = ContentRatings.GetSelection(site);
-            var query = _serverQuery ?? await BuildServerQueryAsync(site, _activeQuery, PopularFirst, request.Token);
+            var search = _activeSearch ?? await PrepareSearchAsync(site, _activeQuery, PopularFirst,
+                forBulkDownload: false, request.Token);
             if (_request != request) return;
-            _serverQuery = query;
+            _activeSearch = search;
+            var hasQuery = search.Parts.Any(part => part.Length > 0);
             var initialVisibleCount = _visibleSearchTiles.Count;
             var repeatedPages = 0;
             // Fill a useful batch even when server pages are mostly hidden by local filters.
@@ -250,17 +251,16 @@ public partial class MainViewModel : ViewModelBase
             {
                 request.Token.ThrowIfCancellationRequested();
                 var offset = _nextOffset;
-                var page = await DownloadRetry.KeepTryingAsync(token => site.Engine == BooruEngine.Nozomi
-                    ? _client.SearchAsync(query, offset, query.Length > 0 ? 64 : offset == 0 ? 30 : 48, token)
-                    : (_remote ?? throw new InvalidOperationException())
-                        .SearchAsync(site, query, offset, 30, ratings, token), RetryDelays,
-                    () => { if (_request == request) SetSearchStatus(_text.Get("Gallery_Reconnecting")); }, request.Token);
+                var pageSize = site.Engine == BooruEngine.Nozomi ? (hasQuery ? 64 : offset == 0 ? 30 : 48) : 30;
+                var page = await DownloadRetry.KeepTryingAsync(token => search.ReadPageAsync(offset, pageSize, token),
+                    RetryDelays, () => { if (_request == request) SetSearchStatus(_text.Get("Gallery_Reconnecting")); },
+                    request.Token, RetryTimeProvider);
                 if (_request != request) return;
 
                 var seenCount = _seen.Count;
                 foreach (var post in page.Posts)
                 {
-                    if (_seen.Add(post.Id))
+                    if (_seen.Add((post.SiteId, post.Id)))
                     {
                         _postPageOffsets[post.Id] = offset;
                         AddTile(new GalleryTile(post) { IsFavorite = _favoriteIds.Contains((post.SiteId, post.Id)) });
@@ -363,12 +363,32 @@ public partial class MainViewModel : ViewModelBase
         }
     }
 
-    private async Task<string> BuildServerQueryAsync(BooruSite site, string query, bool popularFirst, CancellationToken token)
+    private async Task<MultiSearch> PrepareSearchAsync(BooruSite site, string query, bool popularFirst,
+        bool forBulkDownload, CancellationToken token)
     {
-        query = site.Engine == BooruEngine.Nhentai
-            ? RemoteBooruClient.ExcludeNhentaiTags(query, _tagBlockState.GetEffectiveNegativeTags(site.Id))
-            : _tags is null || query.Length == 0 ? query : await _tags.ExpandQueryAsync(site, query, token);
-        return popularFirst ? PopularOrder.Apply(site, query) : query;
+        var parsed = MultiQuery.Parse(query);
+        // The order does not change what a full download saves, and Gelbooru stops ordered searches early.
+        // On Pixiv it is a filter; an explicit order:popular in any part always applies to all parts.
+        var popular = parsed.Popular || (forBulkDownload ? popularFirst && site.Engine == BooruEngine.Pixiv : popularFirst);
+        var prepared = new string[parsed.Parts.Count];
+        for (var index = 0; index < parsed.Parts.Count; index++)
+        {
+            var part = parsed.Parts[index];
+            part = site.Engine == BooruEngine.Nhentai
+                ? RemoteBooruClient.ExcludeNhentaiTags(part, _tagBlockState.GetEffectiveNegativeTags(site.Id))
+                : _tags is null || part.Length == 0 ? part : await _tags.ExpandQueryAsync(site, part, token);
+            if (popular)
+                part = PopularOrder.Apply(site, part);
+            prepared[index] = part;
+        }
+        var unique = prepared.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var ratings = ContentRatings.GetSelection(site);
+        return new MultiSearch(unique, popular, (part, offset, pageSize, cancellation) => site.Engine == BooruEngine.Nozomi
+            ? forBulkDownload
+                ? _client.SearchForDownloadAsync(part, offset, pageSize, cancellation)
+                : _client.SearchAsync(part, offset, pageSize, cancellation)
+            : (_remote ?? throw new InvalidOperationException())
+                .SearchAsync(site, part, offset, pageSize, ratings, cancellation));
     }
 
     private async Task<(string? Corrected, IReadOnlyList<string> Similar)> FindOtherTagsAsync(BooruSite site, CancellationToken token)

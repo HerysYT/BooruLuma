@@ -31,7 +31,7 @@ public partial class MainViewModel
         var generation = _galleryGeneration;
         var firstOffset = _firstOffset;
         var incoming = new List<(NozomiPost Post, int Offset)>();
-        var incomingIds = new HashSet<uint>();
+        var incomingIds = new HashSet<(string SiteId, uint Id)>();
         var failed = false;
         IsLoading = true;
         _previousPageNeedsAction = false;
@@ -41,16 +41,18 @@ public partial class MainViewModel
             for (var checkedPages = 0; checkedPages < maxPages && firstOffset > 0; checkedPages++)
             {
                 var site = ActiveSite;
-                var query = _serverQuery ??= await BuildServerQueryAsync(site, _activeQuery, PopularFirst, request.Token);
+                var search = _activeSearch ??= await PrepareSearchAsync(site, _activeQuery, PopularFirst,
+                    forBulkDownload: false, request.Token);
                 var count = site.Engine == BooruEngine.Nozomi ? Math.Min(firstOffset, _activeQuery.Length > 0 ? 64 : 48) : 1;
                 var offset = firstOffset - count;
+                var pageSize = site.Engine == BooruEngine.Nozomi ? count : 30;
                 var page = site.Engine == BooruEngine.Nozomi
-                    ? await _client.SearchAsync(query, offset, count, request.Token)
-                    : await new DownloadRetry().ExecuteAsync(token => _remote!.SearchAsync(site, query, offset, 30,
-                        ContentRatings.GetSelection(site), token), request.Token);
+                    ? await search.ReadPageAsync(offset, pageSize, request.Token)
+                    : await new DownloadRetry().ExecuteAsync(token => search.ReadPageAsync(offset, pageSize, token), request.Token);
                 if (_request != request || generation != _galleryGeneration) return;
 
-                var posts = page.Posts.Where(post => !_seen.Contains(post.Id) && incomingIds.Add(post.Id)).ToArray();
+                var posts = page.Posts.Where(post => !_seen.Contains((post.SiteId, post.Id)) &&
+                    incomingIds.Add((post.SiteId, post.Id))).ToArray();
                 incoming.InsertRange(0, posts.Select(post => (post, offset)));
                 firstOffset = offset;
                 if (posts.Any(post => !IsPostBlocked(post) && MatchesAspect(post))) break;
@@ -75,7 +77,7 @@ public partial class MainViewModel
                     var tiles = new List<GalleryTile>(incoming.Count);
                     foreach (var (post, offset) in incoming)
                     {
-                        _seen.Add(post.Id);
+                        _seen.Add((post.SiteId, post.Id));
                         _postPageOffsets[post.Id] = offset;
                         var tile = new GalleryTile(post) { IsFavorite = _favoriteIds.Contains((post.SiteId, post.Id)) };
                         UpdateTileDownloadState(tile);

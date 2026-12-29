@@ -109,6 +109,8 @@ public sealed partial class RemoteBooruClient
         {
             SiteId = BooruSite.Nhentai.Id,
             SourcePage = NhentaiSourcePage(id),
+            Title = root.TryGetProperty("title", out var title) && title.ValueKind == JsonValueKind.Object
+                ? JsonString(title, "pretty") ?? JsonString(title, "english") : null,
             TagCategories = tags
         };
     }

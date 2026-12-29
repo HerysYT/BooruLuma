@@ -539,6 +539,9 @@
                                     </Button>
                                     <TextBlock Text="{Binding DownloadFolderName}" TextWrapping="Wrap"
                                                Foreground="#D7C5E3" IsVisible="{Binding DownloadFolderName, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                    <Button x:Name="OpenDownloadFolderButton" Classes="gallery-action" HorizontalAlignment="Stretch"
+                                            IsVisible="{Binding CanShowDownloadFolder}"
+                                            Content="{i18n:Translate Library_ShowFolder}" Click="OnShowDownloadFolder"/>
                                     <Button x:Name="OpenDownloadHistoryButton" Classes="gallery-action" HorizontalAlignment="Stretch"
                                             Content="{i18n:Translate DownloadHistory_Title}" Click="OnOpenDownloadHistory"/>
                                 </StackPanel>

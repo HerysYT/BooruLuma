@@ -93,10 +93,10 @@ public sealed class PopularFirstTests
             Content = new ByteArrayContent(path.Contains("popular", StringComparison.Ordinal) ? Index(3, 8, 1, 5) : Index(8, 5, 1))
         });
         using var http = new HttpClient(handler);
-        try { await new RemoteBooruClient(http).SearchAsync(BooruSite.Hitomi, "language:english order:popular", 0, 30, Token); }
+        try { await new RemoteBooruClient(http).SearchAsync(BooruSite.Hitomi, "tag:scenery tag:sketch order:popular", 0, 30, Token); }
         catch (Exception error) when (error is InvalidDataException or System.Text.Json.JsonException) { /* The fixture has no albums. */ }
-        handler.Paths.Take(2).ShouldBe(["/index-english.nozomi", "/popular/year-all.nozomi"]);
-        handler.Paths.Skip(2).ShouldAllBe(path => !path.Contains("/3.", StringComparison.Ordinal));
+        handler.Paths.Take(3).Order().ShouldBe(["/popular/year-all.nozomi", "/tag/scenery-all.nozomi", "/tag/sketch-all.nozomi"]);
+        handler.Paths.Skip(3).ShouldAllBe(path => !path.Contains("/3.", StringComparison.Ordinal));
     }
 
     [Fact]

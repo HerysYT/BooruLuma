@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -17,6 +18,7 @@ namespace KinoshitaProductions.BooruNav.Boorus;
 public sealed partial class RemoteBooruClient
 {
     private static readonly Uri HitomiIndexHost = new("https://ltn.gold-usergeneratedcontent.net/");
+    private static readonly Uri HitomiVideoHost = new("https://streaming.gold-usergeneratedcontent.net/");
     private readonly SemaphoreSlim _hitomiRoutingGate = new(1);
     private HitomiRouting? _hitomiRouting;
     private DateTimeOffset _hitomiRoutingExpires;
@@ -39,12 +41,21 @@ public sealed partial class RemoteBooruClient
 
         var (ids, hasMore, total) = await ReadHitomiIdsAsync(query, page, pageSize, token).ConfigureAwait(false);
         var posts = new NozomiPost?[ids.Length];
+        Exception? failure = null;
         await Parallel.ForEachAsync(Enumerable.Range(0, ids.Length),
             new ParallelOptions { MaxDegreeOfParallelism = 5, CancellationToken = token },
             async (index, cancellation) =>
             {
-                posts[index] = await ReadHitomiGalleryAsync(ids[index], cancellation).ConfigureAwait(false);
+                try { posts[index] = await ReadHitomiGalleryAsync(ids[index], cancellation).ConfigureAwait(false); }
+                // One broken album must not hide the rest of the page.
+                catch (Exception error) when (!cancellation.IsCancellationRequested &&
+                    error is HttpRequestException or InvalidDataException or JsonException or OperationCanceledException)
+                {
+                    failure = error;
+                }
             }).ConfigureAwait(false);
+        if (failure is not null && posts.All(post => post is null))
+            ExceptionDispatchInfo.Throw(failure);
         return new NozomiPage(posts.OfType<NozomiPost>().ToArray(), page + 1, hasMore, total);
     }
 
@@ -97,6 +108,11 @@ public sealed partial class RemoteBooruClient
         }
         if (pages.Count == 0)
             return null;
+        // Animations list only their covers as files.
+        if (JsonString(gallery, "videofilename") is { Length: > 0 } video)
+            pages = [new NozomiMedia(pages[0].ThumbnailUrl, pages[0].PreviewUrl,
+                new Uri(HitomiVideoHost, "videos/" + Uri.EscapeDataString(video)), true, 0, 0,
+                Path.GetExtension(video).TrimStart('.').ToLowerInvariant()) { HasOriginal = true }];
 
         var tags = ReadHitomiTags(gallery);
         return new NozomiPost(id, pages, tags.Keys.ToArray())
@@ -135,6 +151,9 @@ public sealed partial class RemoteBooruClient
                 tags.TryAdd(field + ":" + name.ToLowerInvariant().Replace(' ', '_'), category);
             }
         }
+        foreach (var field in new[] { "language", "type" })
+            if (JsonString(gallery, field)?.Trim() is { Length: > 0 } value)
+                tags.TryAdd(field + ":" + value.ToLowerInvariant().Replace(' ', '_'), TagCategory.Metadata);
         return tags;
     }
 
@@ -148,7 +167,7 @@ public sealed partial class RemoteBooruClient
 
     internal static bool IsHitomiMedia(Uri uri) => uri.IsAbsoluteUri && uri.Host is
         "atn.gold-usergeneratedcontent.net" or "btn.gold-usergeneratedcontent.net" or
-        "w1.gold-usergeneratedcontent.net" or "w2.gold-usergeneratedcontent.net";
+        "w1.gold-usergeneratedcontent.net" or "w2.gold-usergeneratedcontent.net" or "streaming.gold-usergeneratedcontent.net";
 
     internal async Task<Uri> RefreshHitomiMediaUriAsync(Uri uri, CancellationToken token)
     {

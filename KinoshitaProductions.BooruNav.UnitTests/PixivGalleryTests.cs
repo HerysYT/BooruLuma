@@ -3,7 +3,10 @@ using System.Net;
 using System.Text;
 using KinoshitaProductions.BooruNav.Boorus;
 using KinoshitaProductions.BooruNav.Gallery;
+using KinoshitaProductions.BooruNav.Localization;
 using KinoshitaProductions.BooruNav.Media;
+using KinoshitaProductions.BooruNav.Nozomi;
+using KinoshitaProductions.BooruNav.ViewModels;
 using Shouldly;
 using SkiaSharp;
 using Xunit;
@@ -333,6 +336,335 @@ public sealed class PixivGalleryTests
     [InlineData("風景", "landscape", TagCategory.Unknown)]
     public void Characters_and_works_are_recognized_by_their_pixiv_names(string tag, string? translation, TagCategory kind) =>
         TagNames.KindOf(tag, translation).ShouldBe(kind);
+
+    [Fact]
+    public void Http_handler_uses_short_connect_and_idle_timeouts()
+    {
+        using var handler = App.CreateHttpHandler(DecompressionMethods.All);
+        handler.ConnectTimeout.ShouldBe(TimeSpan.FromSeconds(8));
+        handler.PooledConnectionIdleTimeout.ShouldBe(TimeSpan.FromSeconds(30));
+        handler.PooledConnectionLifetime.ShouldBe(TimeSpan.FromMinutes(5));
+    }
+
+    [Fact]
+    public async Task Cover_preview_upgrades_known_pixiv_thumbnails_without_changing_grid_or_download()
+    {
+        var square = "https://i.pximg.net/c/250x250_80_a2/img-master/img/2026/12/27/12/34/56/101_p0_square1200.jpg";
+        var custom = "https://i.pximg.net/c/250x250_80_a2/custom-thumb/img/2026/12/27/12/34/56/102_p0_custom1200.jpg";
+        var ugoira = "https://i.pximg.net/c/250x250_80_a2/img-master/img/2026/12/27/12/34/56/103_square1200.jpg";
+        var other = "https://i.pximg.net/cover.jpg";
+        var holdDetail = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var detailStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var handler = new DelegateHandler(async (request, token) =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.StartsWith("/ajax/search/artworks/", StringComparison.Ordinal))
+            {
+                var body = $$$$"""
+                    {"error":false,"body":{"illustManga":{"total":4,"lastPage":1,"data":[
+                        {"id":"101","url":"{{{{square}}}}","xRestrict":0,"width":800,"height":1200},
+                        {"id":"102","url":"{{{{custom}}}}","xRestrict":0,"width":800,"height":1200},
+                        {"id":"103","url":"{{{{ugoira}}}}","xRestrict":0,"illustType":2,"width":600,"height":600},
+                        {"id":"104","url":"{{{{other}}}}","xRestrict":0,"width":600,"height":600}]}}}
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            }
+            if (path == "/ajax/illust/101")
+            {
+                detailStarted.TrySetResult();
+                await holdDetail.Task.WaitAsync(token);
+                const string body = """
+                    {"error":false,"body":{"id":"101","pageCount":1,"xRestrict":0,"width":800,"height":1200,
+                        "urls":{"original":"https://i.pximg.net/img-original/img/2026/12/27/12/34/56/101_p0.png",
+                            "regular":"https://i.pximg.net/img-master/img/2026/12/27/12/34/56/101_p0_master1200.jpg",
+                            "small":"https://i.pximg.net/c/540x540_70/img-master/img/2026/12/27/12/34/56/101_p0_master1200.jpg"},
+                        "tags":{"tags":[]}}}
+                    """;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        });
+        using var http = new HttpClient(handler);
+        var client = new RemoteBooruClient(http);
+        var token = TestContext.Current.CancellationToken;
+        var page = await client.SearchAsync(BooruSite.Pixiv, "landscape", 0, 30, token);
+        page.Posts.Count.ShouldBe(4);
+
+        var first = page.Posts[0];
+        first.ThumbnailUrl.AbsoluteUri.ShouldBe(square);
+        first.PreviewUrl.AbsoluteUri.ShouldBe("https://i.pximg.net/c/1200x1200_90_webp/img-master/img/2026/12/27/12/34/56/101_p0_master1200.jpg");
+        first.MediaItems[0].HasOriginal.ShouldBe(false);
+        new GalleryTile(first).Image.Url.ShouldBe(first.ThumbnailUrl);
+
+        page.Posts[1].ThumbnailUrl.AbsoluteUri.ShouldBe(custom);
+        page.Posts[1].PreviewUrl.AbsoluteUri.ShouldBe("https://i.pximg.net/c/1200x1200_90_webp/img-master/img/2026/12/27/12/34/56/102_p0_master1200.jpg");
+
+        page.Posts[2].ThumbnailUrl.AbsoluteUri.ShouldBe(ugoira);
+        page.Posts[2].PreviewUrl.AbsoluteUri.ShouldBe("https://i.pximg.net/c/1200x1200_90_webp/img-master/img/2026/12/27/12/34/56/103_master1200.jpg");
+
+        page.Posts[3].ThumbnailUrl.AbsoluteUri.ShouldBe(other);
+        page.Posts[3].PreviewUrl.AbsoluteUri.ShouldBe(other);
+
+        using var nozomi = new NozomiClient(http);
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: client);
+        await model.SaveBooruAsync(BooruSite.Pixiv, previousId: null);
+        model.ShowPreview(first);
+        await detailStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        model.SelectedPreview.ShouldNotBeNull().Url.ShouldBe(first.PreviewUrl);
+        model.SelectedPreview!.Fallback.ShouldBe(first.ThumbnailUrl);
+        model.CanDownloadSelected.ShouldBeFalse();
+
+        holdDetail.TrySetResult();
+        await WaitUntilAsync(() => !model.IsLoadingAlbum, token);
+        model.SelectedPost.ShouldNotBeNull().NeedsAlbumDetails.ShouldBeFalse();
+        model.SelectedPreview!.Replaces.ShouldBe(first.PreviewUrl);
+        model.SelectedMedia.ShouldNotBeNull().MediaUrl.AbsolutePath.ShouldEndWith("/101_p0.png");
+        model.CanDownloadSelected.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Pixiv_per_attempt_timeout_produces_transient_timeout_and_recovers_on_retry()
+    {
+        var calls = 0;
+        using var handler = new DelegateHandler(async (_, token) =>
+        {
+            if (Interlocked.Increment(ref calls) == 1)
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            const string body = """
+                {"error":false,"body":{"id":"42","pageCount":1,"xRestrict":0,"width":600,"height":800,
+                    "urls":{"original":"https://i.pximg.net/42.jpg"},"tags":{"tags":[]}}}
+                """;
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+        });
+        using var http = new HttpClient(handler);
+        var client = new RemoteBooruClient(http) { PixivRequestTimeout = TimeSpan.FromMilliseconds(50) };
+        var token = TestContext.Current.CancellationToken;
+
+        var error = await Should.ThrowAsync<TimeoutException>(() => client.GetPostAsync(BooruSite.Pixiv, 42, token));
+        DownloadRetry.IsTransient(error).ShouldBeTrue();
+        calls.ShouldBe(1);
+
+        calls = 0;
+        var post = await new DownloadRetry(new InstantTimeProvider()).ExecuteAsync(
+            cancellation => client.GetPostAsync(BooruSite.Pixiv, 42, cancellation), token);
+        post.ShouldNotBeNull().Id.ShouldBe(42u);
+        calls.ShouldBe(2);
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var hangHandler = new DelegateHandler(async (_, cancellation) =>
+        {
+            started.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellation);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        });
+        using var hangHttp = new HttpClient(hangHandler);
+        var hangClient = new RemoteBooruClient(hangHttp) { PixivRequestTimeout = TimeSpan.FromSeconds(10) };
+        using var cancelled = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var pending = hangClient.GetPostAsync(BooruSite.Pixiv, 42, cancelled.Token);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        cancelled.Cancel();
+        await Should.ThrowAsync<OperationCanceledException>(() => pending);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Forbidden, "text/html", "<html>Access temporarily restricted</html>")]
+    [InlineData(HttpStatusCode.OK, "text/html", "<html>Please verify you are human</html>")]
+    public async Task Pixiv_transient_forbidden_and_html_pages_retry_patiently(HttpStatusCode status, string contentType, string html)
+    {
+        var calls = 0;
+        using var handler = new DelegateHandler((_, _) =>
+        {
+            // Fail 4 full KeepTryingAsync rounds (3 ExecuteAsync attempts each = 12 calls) before succeeding.
+            if (Interlocked.Increment(ref calls) <= 12)
+                return Task.FromResult(new HttpResponseMessage(status)
+                {
+                    Content = new StringContent(html, Encoding.UTF8, contentType)
+                });
+            const string body = """
+                {"error":false,"body":{"id":"42","pageCount":1,"xRestrict":0,"width":600,"height":800,
+                    "urls":{"original":"https://i.pximg.net/42.jpg"},"tags":{"tags":[]}}}
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(body, Encoding.UTF8, "application/json")
+            });
+        });
+        using var http = new HttpClient(handler);
+        var client = new RemoteBooruClient(http);
+        var token = TestContext.Current.CancellationToken;
+        var time = new InstantTimeProvider();
+
+        var post = await DownloadRetry.KeepTryingAsync(
+            cancellation => client.GetPostAsync(BooruSite.Pixiv, 42, cancellation),
+            DownloadRetry.PatientDelays, null, token, time);
+
+        post.ShouldNotBeNull().Id.ShouldBe(42u);
+        calls.ShouldBe(13);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized, "application/json", """{"error":true,"message":"Unauthorized"}""")]
+    [InlineData(HttpStatusCode.Forbidden, "application/json", """{"error":true,"message":"Please log in."}""")]
+    public async Task Pixiv_login_errors_fail_immediately_without_retrying(HttpStatusCode status, string contentType, string body)
+    {
+        var calls = 0;
+        using var handler = new DelegateHandler((_, _) =>
+        {
+            Interlocked.Increment(ref calls);
+            return Task.FromResult(new HttpResponseMessage(status)
+            {
+                Content = new StringContent(body, Encoding.UTF8, contentType)
+            });
+        });
+        using var http = new HttpClient(handler);
+        var client = new RemoteBooruClient(http);
+        var token = TestContext.Current.CancellationToken;
+
+        await Should.ThrowAsync<BooruAuthenticationException>(() => DownloadRetry.KeepTryingAsync(
+            cancellation => client.GetPostAsync(BooruSite.Pixiv, 42, cancellation),
+            DownloadRetry.PatientDelays, null, token, new InstantTimeProvider()));
+
+        calls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Deleted_pixiv_album_fails_immediately_without_background_retries()
+    {
+        var detailCalls = 0;
+        using var handler = new DelegateHandler((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/ajax/illust/42")
+            {
+                Interlocked.Increment(ref detailCalls);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            }
+            const string list = """
+                {"contents":[{"illust_id":42,"url":"https://i.pximg.net/cover.jpg","illust_content_type":{"sexual":0}}],"next":false}
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(list, Encoding.UTF8, "application/json")
+            });
+        });
+        using var http = new HttpClient(handler);
+        using var nozomi = new NozomiClient(http);
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http))
+        {
+            RetryDelays = [TimeSpan.FromMilliseconds(10), TimeSpan.FromMilliseconds(10)],
+            AlbumRetryDelay = TimeSpan.FromMilliseconds(15)
+        };
+        var token = TestContext.Current.CancellationToken;
+        await model.SaveBooruAsync(BooruSite.Pixiv, previousId: null);
+        var cover = model.Rows.SelectMany(row => row.Tiles).Single().Post;
+
+        model.ShowPreview(cover);
+        await WaitUntilAsync(() => !model.IsLoadingAlbum, token);
+        model.AlbumLoadFailed.ShouldBeTrue();
+        model.AlbumNeedsLogin.ShouldBeFalse();
+        await Task.Delay(75, token);
+        detailCalls.ShouldBe(1);
+    }
+
+    [Fact]
+    public async Task Album_connection_failure_keeps_retrying_while_open_and_stops_when_closed()
+    {
+        var detailCalls = 0;
+        var failLimit = 4;
+        using var handler = new DelegateHandler((request, _) =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/ajax/illust/42")
+            {
+                if (Interlocked.Increment(ref detailCalls) <= failLimit)
+                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Forbidden)
+                    {
+                        Content = new StringContent("<html>temporary</html>", Encoding.UTF8, "text/html")
+                    });
+                const string detail = """
+                    {"error":false,"body":{"id":"42","pageCount":1,"xRestrict":0,"width":600,"height":800,
+                        "urls":{"original":"https://i.pximg.net/42.jpg"},"tags":{"tags":[]}}}
+                    """;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(detail, Encoding.UTF8, "application/json")
+                });
+            }
+            const string list = """
+                {"contents":[{"illust_id":42,"url":"https://i.pximg.net/cover.jpg","illust_content_type":{"sexual":0}}],"next":false}
+                """;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(list, Encoding.UTF8, "application/json")
+            });
+        });
+        using var http = new HttpClient(handler);
+        using var nozomi = new NozomiClient(http);
+        var model = new MainViewModel(nozomi, LocalizationService.Instance, remote: new RemoteBooruClient(http))
+        {
+            RetryDelays = [],
+            AlbumRetryDelay = TimeSpan.FromMilliseconds(25),
+            RetryTimeProvider = new InstantTimeProvider()
+        };
+        var token = TestContext.Current.CancellationToken;
+        await model.SaveBooruAsync(BooruSite.Pixiv, previousId: null);
+        var cover = model.Rows.SelectMany(row => row.Tiles).Single().Post;
+
+        var sawFailed = false;
+        model.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.AlbumLoadFailed) && model.AlbumLoadFailed)
+                sawFailed = true;
+        };
+        model.ShowPreview(cover);
+        await WaitUntilAsync(() => model.SelectedPost is { NeedsAlbumDetails: false }, token);
+        sawFailed.ShouldBeTrue();
+        model.AlbumLoadFailed.ShouldBeFalse();
+        detailCalls.ShouldBe(5);
+
+        // Closing the preview cancels any scheduled retry.
+        detailCalls = 0;
+        failLimit = int.MaxValue;
+        model.ShowPreview(cover);
+        await WaitUntilAsync(() => model.AlbumLoadFailed && !model.IsLoadingAlbum, token);
+        model.ClosePreviewCommand.Execute(null);
+        var callsAfterClose = detailCalls;
+        await Task.Delay(80, token);
+        detailCalls.ShouldBe(callsAfterClose);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken token)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!condition())
+            await Task.Delay(10, timeout.Token);
+    }
+
+    private sealed class DelegateHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
+        : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token) =>
+            send(request, token);
+    }
+
+    private sealed class InstantTimeProvider : TimeProvider
+    {
+        private long _ticks = DateTimeOffset.UnixEpoch.Ticks;
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref _ticks), TimeSpan.Zero);
+
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            Interlocked.Add(ref _ticks, Math.Max(0, dueTime.Ticks));
+            callback(state);
+            return new NoopTimer();
+        }
+
+        private sealed class NoopTimer : ITimer
+        {
+            public bool Change(TimeSpan dueTime, TimeSpan period) => true;
+            public void Dispose() { }
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
 
     private sealed class Fixture : HttpMessageHandler
     {

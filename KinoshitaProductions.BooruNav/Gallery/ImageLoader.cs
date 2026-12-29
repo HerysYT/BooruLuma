@@ -14,9 +14,12 @@ namespace KinoshitaProductions.BooruNav.Gallery;
 public sealed class ImageLoader(HttpClient client) : IDisposable
 {
     private const int CacheLimit = 12 * 1024 * 1024;
-    private static readonly TimeSpan StallTimeout = TimeSpan.FromSeconds(25);
+    internal TimeSpan HeaderTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan ThumbnailHeaderTimeout { get; init; } = TimeSpan.FromSeconds(6);
+    internal TimeSpan StallTimeout { get; init; } = TimeSpan.FromSeconds(25);
     // Thumbnails are small. A connection lost while the phone changes networks must not hold a slot for long.
-    private static readonly TimeSpan ThumbnailStallTimeout = TimeSpan.FromSeconds(10);
+    internal TimeSpan ThumbnailStallTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    internal TimeSpan RetryBaseDelay { get; init; } = TimeSpan.FromMilliseconds(250);
     private const int ThumbnailLimit = 2 * 1024 * 1024;
     private const int PreviewLimit = 16 * 1024 * 1024;
     private const int PreviewCacheLimit = 32 * 1024 * 1024;
@@ -162,7 +165,7 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
             using var bitmap = await LoadAsync(uri, 0, 0, 64, true, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
-            error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException or ArgumentException)
+            error is HttpRequestException or IOException or InvalidDataException or OperationCanceledException or TimeoutException or ArgumentException)
         {
             // Prefetch is optional. The visible control can retry and display a useful error later.
         }
@@ -226,9 +229,10 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         {
             await slots.WaitAsync(download.Cancellation.Token).ConfigureAwait(false);
             acquired = true;
-            var stall = key.Thumbnail ? ThumbnailStallTimeout : StallTimeout;
-            download.Cancellation.CancelAfter(stall);
-            byte[] data = await DownloadAsync(url, download.Limit, download.Cancellation, stall).ConfigureAwait(false);
+            var headerTimeout = key.Thumbnail ? ThumbnailHeaderTimeout : HeaderTimeout;
+            var stallTimeout = key.Thumbnail ? ThumbnailStallTimeout : StallTimeout;
+            byte[] data = await DownloadAsync(url, download.Limit, headerTimeout, stallTimeout, download.Cancellation.Token)
+                .ConfigureAwait(false);
             lock (_sync)
             {
                 ObjectDisposedException.ThrowIf(_disposed, this);
@@ -304,71 +308,105 @@ public sealed class ImageLoader(HttpClient client) : IDisposable
         return bitmap;
     }
 
-    private async Task<byte[]> DownloadAsync(Uri url, int limit, CancellationTokenSource stall, TimeSpan timeout)
+    private TimeSpan RetryDelay(int attempt) => TimeSpan.FromTicks(RetryBaseDelay.Ticks * (attempt + 1));
+
+    private async Task<byte[]> DownloadAsync(Uri url, int limit, TimeSpan headerTimeout, TimeSpan stallTimeout,
+        CancellationToken token)
     {
-        var token = stall.Token;
         for (int attempt = 0; ; attempt++)
         {
             try
             {
-                using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, token)
-                    .ConfigureAwait(false);
-                if (attempt < 2 && (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
-                    (int)response.StatusCode >= 500))
+                using var request = new HttpRequestMessage(HttpMethod.Get, url);
+                // Force a fresh socket on retries so a dead pooled connection cannot stall every attempt.
+                if (attempt > 0)
+                    request.Headers.ConnectionClose = true;
+
+                HttpResponseMessage response;
+                using (var headers = CancellationTokenSource.CreateLinkedTokenSource(token))
                 {
-                    var retry = response.Headers.RetryAfter;
-                    var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow ?? TimeSpan.FromMilliseconds(250 * (attempt + 1));
-                    if (delay <= TimeSpan.FromSeconds(3))
+                    headers.CancelAfter(headerTimeout);
+                    try
                     {
-                        response.Dispose();
-                        await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, token).ConfigureAwait(false);
-                        continue;
+                        response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headers.Token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException error) when (!token.IsCancellationRequested && headers.IsCancellationRequested)
+                    {
+                        throw new TimeoutException("Timed out waiting for image response headers.", error);
                     }
                 }
-                response.EnsureSuccessStatusCode();
-                if (response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null)
-                    throw new InvalidDataException("Image request received only part of the file.");
-                return await ReadImageAsync(response.Content, limit, stall, timeout).ConfigureAwait(false);
+
+                using (response)
+                {
+                    if (attempt < 2 && (response.StatusCode is HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests ||
+                        (int)response.StatusCode >= 500))
+                    {
+                        var retry = response.Headers.RetryAfter;
+                        var delay = retry?.Delta ?? retry?.Date - DateTimeOffset.UtcNow ?? RetryDelay(attempt);
+                        if (delay <= TimeSpan.FromSeconds(3))
+                        {
+                            await Task.Delay(delay < TimeSpan.Zero ? TimeSpan.Zero : delay, token).ConfigureAwait(false);
+                            continue;
+                        }
+                    }
+                    response.EnsureSuccessStatusCode();
+                    if (response.StatusCode == HttpStatusCode.PartialContent || response.Content.Headers.ContentRange is not null)
+                        throw new InvalidDataException("Image request received only part of the file.");
+                    return await ReadImageAsync(response.Content, limit, stallTimeout, token).ConfigureAwait(false);
+                }
             }
-            catch (HttpRequestException error) when (attempt < 2 && error.StatusCode is null)
+            catch (TimeoutException) when (attempt < 2 && !token.IsCancellationRequested)
             {
-                await Task.Delay(250 * (attempt + 1), token).ConfigureAwait(false);
+                await Task.Delay(RetryDelay(attempt), token).ConfigureAwait(false);
             }
-            catch (IOException) when (attempt < 2)
+            catch (HttpRequestException error) when (attempt < 2 && error.StatusCode is null && !token.IsCancellationRequested)
             {
-                await Task.Delay(250 * (attempt + 1), token).ConfigureAwait(false);
+                await Task.Delay(RetryDelay(attempt), token).ConfigureAwait(false);
+            }
+            catch (IOException) when (attempt < 2 && !token.IsCancellationRequested)
+            {
+                await Task.Delay(RetryDelay(attempt), token).ConfigureAwait(false);
             }
         }
     }
 
-    private static async Task<byte[]> ReadImageAsync(HttpContent content, int limit, CancellationTokenSource stall,
-        TimeSpan timeout)
+    private static async Task<byte[]> ReadImageAsync(HttpContent content, int limit, TimeSpan timeout,
+        CancellationToken token)
     {
-        var token = stall.Token;
         var length = content.Headers.ContentLength;
         if (length > limit)
             throw new InvalidDataException("Image exceeds the download limit.");
-        await using var stream = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        using var copy = new MemoryStream(length is > 0 ? (int)length.Value : 0);
-        var buffer = ArrayPool<byte>.Shared.Rent(32 * 1024);
+        using var stall = CancellationTokenSource.CreateLinkedTokenSource(token);
+        stall.CancelAfter(timeout);
         try
         {
-            int read;
-            while ((read = await stream.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
+            await using var stream = await content.ReadAsStreamAsync(stall.Token).ConfigureAwait(false);
+            using var copy = new MemoryStream(length is > 0 ? (int)length.Value : 0);
+            var buffer = ArrayPool<byte>.Shared.Rent(32 * 1024);
+            try
             {
-                if (copy.Length + read > limit)
-                    throw new InvalidDataException("Image exceeds the download limit.");
-                copy.Write(buffer, 0, read);
-                // A large image on a slow phone connection is fine while bytes keep arriving.
-                stall.CancelAfter(timeout);
+                int read;
+                while ((read = await stream.ReadAsync(buffer.AsMemory(), stall.Token).ConfigureAwait(false)) != 0)
+                {
+                    if (copy.Length + read > limit)
+                        throw new InvalidDataException("Image exceeds the download limit.");
+                    copy.Write(buffer, 0, read);
+                    // A large image on a slow phone connection is fine while bytes keep arriving.
+                    stall.CancelAfter(timeout);
+                }
+                if (length.HasValue && copy.Length != length.Value)
+                    throw new HttpRequestException("Image download ended before its declared length.");
+                return copy.ToArray();
             }
-            if (length.HasValue && copy.Length != length.Value)
-                throw new HttpRequestException("Image download ended before its declared length.");
-            return copy.ToArray();
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
         }
-        finally
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested && stall.IsCancellationRequested)
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            throw new TimeoutException("Timed out waiting for image data.", error);
         }
     }
 

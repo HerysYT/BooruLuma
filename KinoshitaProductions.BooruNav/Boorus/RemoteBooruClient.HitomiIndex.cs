@@ -34,8 +34,9 @@ public sealed partial class RemoteBooruClient
         long offset = (long)page * pageSize;
         if (terms.Length == 0)
             return await ReadHitomiIndexRangeAsync(popular ? HitomiPopularIndex : "index-all.nozomi", offset, pageSize, token).ConfigureAwait(false);
-        if (!popular && terms.Length == 1 && !terms[0].StartsWith('-') && HitomiNamespacePath(terms[0]) is { } path)
-            return await ReadHitomiIndexRangeAsync(path, offset, pageSize, token).ConfigureAwait(false);
+        if (HitomiReadyIndex(terms, popular) is { } path &&
+            await ReadHitomiIndexRangeAsync(path, offset, pageSize, token).ConfigureAwait(false) is { Total: not null } ready)
+            return ready;
 
         var normalized = string.Join(' ', terms) + (popular ? " " + PopularOrder.Term : "");
         await _hitomiIndexGate.WaitAsync(token).ConfigureAwait(false);
@@ -48,20 +49,25 @@ public sealed partial class RemoteBooruClient
                 var excluded = new List<uint[]>();
                 string? version = null;
                 long loadedIds = 0;
-                foreach (var term in terms)
+                var paths = terms.Select(term => HitomiNamespacePath(term.TrimStart('-'))).ToArray();
+                if (paths.Contains(null))
+                    version = await ReadHitomiIndexVersionAsync(token).ConfigureAwait(false);
+                using var slots = new SemaphoreSlim(3);
+                var lists = await Task.WhenAll(terms.Select(async (term, index) =>
                 {
-                    token.ThrowIfCancellationRequested();
-                    bool exclude = term.StartsWith('-');
-                    string value = exclude ? term[1..] : term;
-                    uint[] ids;
-                    if (HitomiNamespacePath(value) is { } namespacePath)
-                        ids = await ReadHitomiWholeIndexAsync(namespacePath, token).ConfigureAwait(false);
-                    else
+                    await slots.WaitAsync(token).ConfigureAwait(false);
+                    try
                     {
-                        version ??= await ReadHitomiIndexVersionAsync(token).ConfigureAwait(false);
-                        ids = await ReadHitomiTextIdsAsync(value.Replace('_', ' '), version, token).ConfigureAwait(false);
+                        return paths[index] is { } namespacePath
+                            ? await ReadHitomiWholeIndexAsync(namespacePath, token).ConfigureAwait(false)
+                            : await ReadHitomiTextIdsAsync(term.TrimStart('-').Replace('_', ' '), version!, token).ConfigureAwait(false);
                     }
-
+                    finally { slots.Release(); }
+                })).ConfigureAwait(false);
+                for (var index = 0; index < terms.Length; index++)
+                {
+                    bool exclude = terms[index].StartsWith('-');
+                    var ids = lists[index];
                     loadedIds += ids.Length;
                     if (loadedIds * 4 > MaximumPayloadBytes * 2L)
                         throw new InvalidDataException("Os índices desta busca são muito grandes. Refine os termos.");
@@ -98,6 +104,23 @@ public sealed partial class RemoteBooruClient
             return (result, offset + result.Length < _hitomiCachedIds.Length, _hitomiCachedIds.Length);
         }
         finally { _hitomiIndexGate.Release(); }
+    }
+
+    // The site keeps every tag already split by language and sorted by reads, so these searches need only one small range.
+    private static string? HitomiReadyIndex(string[] terms, bool popular)
+    {
+        if (terms.Any(term => term.StartsWith('-') || HitomiNamespacePath(term) is null))
+            return null;
+        var languages = terms.Where(term => term.StartsWith("language:", StringComparison.Ordinal)).ToArray();
+        var others = terms.Except(languages).ToArray();
+        if (languages.Length > 1 || others.Length > 1)
+            return null;
+        var language = languages.Length == 0 ? "all" : Uri.EscapeDataString(languages[0]["language:".Length..].Replace('_', ' '));
+        if (others.Length == 0)
+            return (popular ? "popular/year-" : "index-") + language + ".nozomi";
+        var path = HitomiNamespacePath(others[0])![..^"all.nozomi".Length] + language + ".nozomi";
+        var name = path.IndexOf('/') + 1;
+        return popular ? path[..name] + "popular/year/" + path[name..] : path;
     }
 
     private static string? HitomiNamespacePath(string term)

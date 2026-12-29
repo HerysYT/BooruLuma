@@ -6,6 +6,14 @@ using Avalonia.Input.GestureRecognizers;
 
 namespace KinoshitaProductions.BooruNav.Controls;
 
+internal interface IZoomableImage
+{
+    bool CanZoom { get; }
+    bool IsZoomed { get; }
+    void ZoomAt(Point point, double factor);
+    void MoveBy(Vector distance);
+}
+
 /// <summary>Two fingers zoom the image; one finger or the mouse moves it once enlarged.</summary>
 public sealed class ZoomGestureRecognizer : GestureRecognizer
 {
@@ -15,22 +23,29 @@ public sealed class ZoomGestureRecognizer : GestureRecognizer
     private Point _pressed;
     private bool _moving;
 
-    public RemoteImage? Image { get; set; }
+    public RemoteImage? Image
+    {
+        get => ZoomTarget as RemoteImage;
+        set => ZoomTarget = value;
+    }
+
+    internal IZoomableImage? ZoomTarget { get; set; }
 
     /// <summary>True from the second finger until every finger is lifted.</summary>
     public bool IsPinching { get; private set; }
 
     protected override void PointerPressed(PointerPressedEventArgs e)
     {
-        if (Image is not { CanZoom: true } image || e.Pointer.Type == PointerType.Mouse &&
-            !e.GetCurrentPoint(image).Properties.IsLeftButtonPressed || _touches.Count == 2)
+        if (ZoomTarget is not { CanZoom: true } image || ZoomTarget is not Visual visual ||
+            e.Pointer.Type == PointerType.Mouse && !e.GetCurrentPoint(visual).Properties.IsLeftButtonPressed ||
+            _touches.Count == 2)
             return;
         if (_touches.Count == 0)
         {
-            _pressed = e.GetPosition(image);
+            _pressed = e.GetPosition(visual);
             _moving = IsPinching = false;
         }
-        _touches[e.Pointer] = e.GetPosition(image);
+        _touches[e.Pointer] = e.GetPosition(visual);
         if (_touches.Count != 2)
             return;
         IsPinching = true;
@@ -45,9 +60,9 @@ public sealed class ZoomGestureRecognizer : GestureRecognizer
 
     protected override void PointerMoved(PointerEventArgs e)
     {
-        if (Image is not { } image || !_touches.TryGetValue(e.Pointer, out var previous))
+        if (ZoomTarget is not { } image || ZoomTarget is not Visual visual || !_touches.TryGetValue(e.Pointer, out var previous))
             return;
-        var current = e.GetPosition(image);
+        var current = e.GetPosition(visual);
         if (_touches.Count == 2)
         {
             var other = _touches.First(touch => !ReferenceEquals(touch.Key, e.Pointer)).Value;

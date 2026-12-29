@@ -23,12 +23,14 @@ internal sealed class GifAnimation : FrameAnimation
     private readonly SKCodecFrameInfo[] _frames;
     private readonly SKBitmap _pixels;
     private readonly SKBitmap? _scaled;
+    private readonly bool _isWebP;
     private int _index = -1;
 
-    private GifAnimation(SKCodec codec, SKCodecFrameInfo[] frames, int decodeSize)
+    private GifAnimation(SKCodec codec, SKCodecFrameInfo[] frames, int decodeSize, bool isWebP)
     {
         _codec = codec;
         _frames = frames;
+        _isWebP = isWebP;
         var info = new SKImageInfo(codec.Info.Width, codec.Info.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
         _pixels = new SKBitmap(info);
         var scale = Math.Min(1, (double)Math.Max(1, decodeSize) / Math.Max(info.Width, info.Height));
@@ -50,8 +52,14 @@ internal sealed class GifAnimation : FrameAnimation
 
     public static bool IsGif(ReadOnlySpan<byte> data) => data.StartsWith("GIF87a"u8) || data.StartsWith("GIF89a"u8);
 
+    public static bool IsWebP(ReadOnlySpan<byte> data) =>
+        data.Length >= 12 && data[..4].SequenceEqual("RIFF"u8) && data.Slice(8, 4).SequenceEqual("WEBP"u8);
+
+    public static bool IsAnimatedFormat(ReadOnlySpan<byte> data) => IsGif(data) || IsWebP(data);
+
     public static GifAnimation? TryOpen(byte[] data, int decodeSize)
     {
+        var isWebP = IsWebP(data);
         var codec = SKCodec.Create(new MemoryStream(data, writable: false));
         if (codec is null)
             return null;
@@ -63,7 +71,7 @@ internal sealed class GifAnimation : FrameAnimation
             {
                 var frames = codec.FrameInfo;
                 if (frames is { Length: > 1 })
-                    return new GifAnimation(codec, frames, decodeSize);
+                    return new GifAnimation(codec, frames, decodeSize, isWebP);
             }
         }
         catch
@@ -75,7 +83,15 @@ internal sealed class GifAnimation : FrameAnimation
         return null;
     }
 
-    public override TimeSpan CurrentDelay => TimeSpan.FromMilliseconds(_frames[_index].Duration < 20 ? 100 : _frames[_index].Duration);
+    public override TimeSpan CurrentDelay
+    {
+        get
+        {
+            var duration = _frames[_index].Duration;
+            var minimum = _isWebP ? 10 : 20;
+            return TimeSpan.FromMilliseconds(duration < minimum ? 100 : duration);
+        }
+    }
 
     public override Bitmap DecodeNext()
     {

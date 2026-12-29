@@ -18,6 +18,7 @@ public partial class MainView
     private CancellationTokenSource? _tagRequest;
     private (BooruSite Site, ActiveTag Tag)? _pendingTag;
     private string? _suppressedSuggestionText;
+    internal BooruTagClient? TagClient { get; init; }
 
     private void OnSearchTextChanged(object? sender, TextChangedEventArgs e) => UpdateTagSuggestions();
 
@@ -34,7 +35,8 @@ public partial class MainView
         _suppressedSuggestionText = null;
 
         if (!SearchBox.IsFocused || Gallery is not { IsFavoritesView: false, IsInitializingBoorus: false } model ||
-            ReadActiveTag(model.ActiveSite) is not { } tag || App.Services?.GetService<BooruTagClient>() is not { } client)
+            ReadActiveTag(model.ActiveSite) is not { } tag ||
+            (TagClient ?? App.Services?.GetService<BooruTagClient>()) is not { } client)
         {
             CloseTagSuggestions();
             return;
@@ -159,24 +161,34 @@ public partial class MainView
         if (Gallery is not { } model || ReadActiveTag(model.ActiveSite) is not { } tag || SearchBox.Text is not { } text)
             return;
 
-        var tail = text[tag.End..];
-        var completed = text[..tag.Start] + suggestion.Name + (tail.Length == 0 ? " " : tail);
+        var (completed, nextCaret) = ApplyTagCompletion(text, tag, suggestion.Name);
         _suppressedSuggestionText = completed;
         CloseTagSuggestions();
         SearchBox.SetCurrentValue(TextBox.TextProperty, completed);
         SearchBox.Focus();
-        SearchBox.CaretIndex = tag.Start + suggestion.Name.Length + 1;
+        SearchBox.CaretIndex = nextCaret;
     }
 
-    private ActiveTag? ReadActiveTag(BooruSite site)
+    internal static (string Text, int Caret) ApplyTagCompletion(string text, ActiveTag tag, string suggestionName)
     {
-        var text = SearchBox.Text ?? "";
-        var caret = Math.Clamp(SearchBox.CaretIndex, 0, text.Length);
+        var tail = text[tag.End..];
+        var appendSpace = tail.Length == 0;
+        var completed = text[..tag.Start] + suggestionName + (appendSpace ? " " : tail);
+        var advance = appendSpace || char.IsWhiteSpace(tail[0]) ? 1 : 0;
+        return (completed, tag.Start + suggestionName.Length + advance);
+    }
+
+    private ActiveTag? ReadActiveTag(BooruSite site) => FindActiveTag(site, SearchBox.Text ?? "", SearchBox.CaretIndex);
+
+    internal static ActiveTag? FindActiveTag(BooruSite site, string text, int caret)
+    {
+        caret = Math.Clamp(caret, 0, text.Length);
+        var (partStart, partEnd) = MultiQuery.ActivePartSpan(text, caret);
         var start = caret;
         var end = caret;
-        while (start > 0 && !char.IsWhiteSpace(text[start - 1]))
+        while (start > partStart && !char.IsWhiteSpace(text[start - 1]))
             start--;
-        while (end < text.Length && !char.IsWhiteSpace(text[end]))
+        while (end < partEnd && !char.IsWhiteSpace(text[end]))
             end++;
         if (start < caret && text[start] == '-')
             start++;
@@ -186,7 +198,8 @@ public partial class MainView
         var prefix = text[start..caret];
         // These sites name their tags as "artist:name"; elsewhere a colon starts a search filter.
         var hasNamespaces = site.Engine is BooruEngine.Hitomi or BooruEngine.Nhentai or BooruEngine.Pixiv;
-        return prefix.IndexOfAny(['*', '?', '"']) < 0 && (hasNamespaces || !prefix.Contains(':')) ? new ActiveTag(start, end, prefix) : null;
+        return prefix.IndexOfAny(['*', '?', '"', ',', '|']) < 0 && (hasNamespaces || !prefix.Contains(':'))
+            ? new ActiveTag(start, end, prefix) : null;
     }
 
     private void DismissTagSuggestions()
@@ -209,5 +222,5 @@ public partial class MainView
         TagLoading.IsVisible = false;
     }
 
-    private readonly record struct ActiveTag(int Start, int End, string Prefix);
+    internal readonly record struct ActiveTag(int Start, int End, string Prefix);
 }

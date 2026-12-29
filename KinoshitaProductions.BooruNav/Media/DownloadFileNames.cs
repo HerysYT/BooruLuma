@@ -50,13 +50,17 @@ public static class DownloadFileNames
 
     private const string PixivAlbumPrefix = "pixiv.net-";
 
+    private const string NhentaiAlbumPrefix = "nhentai.net-";
+
     /// <summary>Album subfolder, or null for files saved directly in the download folder.</summary>
     public static string? AlbumFolder(NozomiPost post)
     {
         if (post.SiteId == BooruSite.Pixiv.Id && post.MediaItems.Count > 1)
             return PixivAlbumPrefix + post.Id.ToString(CultureInfo.InvariantCulture);
-        if (post.SiteId != BooruSite.Hitomi.Id) return null;
-        var name = HitomiAlbumPrefix + post.Id.ToString(CultureInfo.InvariantCulture);
+        var prefix = post.SiteId == BooruSite.Hitomi.Id ? HitomiAlbumPrefix
+            : post.SiteId == BooruSite.Nhentai.Id && post.MediaItems.Count > 1 ? NhentaiAlbumPrefix : null;
+        if (prefix is null) return null;
+        var name = prefix + post.Id.ToString(CultureInfo.InvariantCulture);
         var title = string.Concat((post.Title ?? "").Select(character =>
             char.IsControl(character) || Path.GetInvalidFileNameChars().Contains(character) ||
             character is '<' or '>' or ':' or '"' or '/' or '\\' or '|' or '?' or '*' ? ' ' : character));
@@ -69,7 +73,8 @@ public static class DownloadFileNames
 
     internal static bool IsAlbumFolder(string name) =>
         name.StartsWith(HitomiAlbumPrefix, StringComparison.OrdinalIgnoreCase) ||
-        name.StartsWith(PixivAlbumPrefix, StringComparison.OrdinalIgnoreCase);
+        name.StartsWith(PixivAlbumPrefix, StringComparison.OrdinalIgnoreCase) ||
+        name.StartsWith(NhentaiAlbumPrefix, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The post an album folder belongs to: "123" for "pixiv.net-123" or "hitomi.la-123 title".</summary>
     internal static string? AlbumId(string folder) => IsAlbumFolder(folder)
@@ -118,7 +123,11 @@ public static class DownloadFileNames
         }
     }
 
+    internal static bool IsImage(string fileName) => IsMediaExtension(Path.GetExtension(fileName).ToLowerInvariant(), isVideo: false);
+
     internal static bool IsVideo(string fileName) => IsMediaExtension(Path.GetExtension(fileName).ToLowerInvariant(), isVideo: true);
+
+    internal static bool IsSupportedMedia(string fileName) => IsImage(fileName) || IsVideo(fileName);
 
     private static bool IsMediaExtension(string extension, bool isVideo) => isVideo
         ? extension is ".mp4" or ".webm" or ".m4v" or ".mov" or ".mkv" or ".avi" or ".ogv"

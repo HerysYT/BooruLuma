@@ -108,8 +108,8 @@
   <data name="Gallery_TagCategoryCopyright" xml:space="preserve"><value>Obra</value></data>
   <data name="Gallery_TagCategoryCharacter" xml:space="preserve"><value>Personaje</value></data>
   <data name="Gallery_TagCategoryGeneral" xml:space="preserve"><value>General</value></data>
-  <data name="Gallery_SearchHint" xml:space="preserve"><value>P. ej. round_glasses landscape</value></data>
-  <data name="Gallery_SearchSyntax" xml:space="preserve"><value>Usa _ dentro de una etiqueta, como round_glasses. Separa las etiquetas con espacios.</value></data>
+  <data name="Gallery_SearchHint" xml:space="preserve"><value>Etiquetas o nombre1, nombre2</value></data>
+  <data name="Gallery_SearchSyntax" xml:space="preserve"><value>Usa _ dentro de una etiqueta, como round_glasses. Separa etiquetas con espacios y combina varias búsquedas con , o " | ".</value></data>
   <data name="Gallery_TagSuggestions" xml:space="preserve"><value>Sugerencias de etiquetas</value></data>
   <data name="Booru_RatingLabel" xml:space="preserve"><value>Clasificación</value></data>
   <data name="Booru_Rating_All" xml:space="preserve"><value>Todas</value></data>
@@ -284,7 +284,7 @@
   <data name="Gallery_PostTagBlock" xml:space="preserve"><value>Bloqueada</value></data>
   <data name="Gallery_PostTagNeutral" xml:space="preserve"><value>Neutra</value></data>
   <data name="Bulk_Tags" xml:space="preserve"><value>Etiquetas de este lote</value></data>
-  <data name="Bulk_QueryHint" xml:space="preserve"><value>Separa etiquetas con espacios. Usa guiones bajos dentro de etiquetas compuestas. Se aplican el sitio y las clasificaciones actuales.</value></data>
+  <data name="Bulk_QueryHint" xml:space="preserve"><value>Separa etiquetas con espacios o combina búsquedas con , o " | ". Usa guiones bajos dentro de etiquetas compuestas. Se aplican el sitio y las clasificaciones actuales.</value></data>
   <data name="Bulk_DownloadTags" xml:space="preserve"><value>Descargar todos los resultados</value></data>
   <data name="Bulk_Selected" xml:space="preserve"><value>Seleccionado para descargar</value></data>
   <data name="Bulk_ChooseFolder" xml:space="preserve"><value>Elegir carpeta para el lote</value></data>
@@ -330,8 +330,8 @@
   <data name="SearchLibrary_LoadFailed" xml:space="preserve"><value>No se pudo cargar la biblioteca de búsquedas.</value></data>
   <data name="SearchLibrary_SaveFailed" xml:space="preserve"><value>No se pudo actualizar la biblioteca de búsquedas. Inténtalo de nuevo.</value></data>
   <data name="SearchLibrary_Invalid" xml:space="preserve"><value>No se pudo guardar esta búsqueda. Comprueba su longitud.</value></data>
-  <data name="DownloadHistory_Title" xml:space="preserve"><value>Historial de descargas</value></data>
-  <data name="DownloadHistory_Empty" xml:space="preserve"><value>Aún no hay descargas en el historial.</value></data>
+  <data name="DownloadHistory_Title" xml:space="preserve"><value>Descargados</value></data>
+  <data name="DownloadHistory_Empty" xml:space="preserve"><value>No hay archivos descargados en esta carpeta.</value></data>
   <data name="DownloadHistory_Clear" xml:space="preserve"><value>Borrar historial</value></data>
   <data name="DownloadHistory_Close" xml:space="preserve"><value>Cerrar</value></data>
   <data name="DownloadHistory_LoadFailed" xml:space="preserve"><value>No se pudo cargar el historial de descargas.</value></data>
@@ -394,7 +394,14 @@
   <data name="DownloadHistory_FileMissing" xml:space="preserve"><value>No se encontró el archivo en la carpeta de descargas actual.</value></data>
   <data name="DownloadHistory_OpenFailed" xml:space="preserve"><value>Ninguna aplicación pudo abrir este archivo.</value></data>
   <data name="DownloadHistory_Open" xml:space="preserve"><value>Abrir {0}</value></data>
-  <data name="DownloadHistory_Short" xml:space="preserve"><value>Descargas</value></data>
+  <data name="DownloadHistory_Short" xml:space="preserve"><value>Descargados</value></data>
+  <data name="Downloaded_Unavailable" xml:space="preserve"><value>No se pudo acceder a la carpeta de descargas.</value></data>
+  <data name="Downloaded_OpenImage" xml:space="preserve"><value>Abrir imagen</value></data>
+  <data name="Downloaded_OpenVideo" xml:space="preserve"><value>Abrir vídeo</value></data>
+  <data name="Downloaded_OpenAlbum" xml:space="preserve"><value>Abrir álbum con {0} páginas</value></data>
+  <data name="Downloaded_Previous" xml:space="preserve"><value>Elemento anterior</value></data>
+  <data name="Downloaded_Next" xml:space="preserve"><value>Siguiente elemento</value></data>
+  <data name="Downloaded_VideoFailed" xml:space="preserve"><value>No se pudo reproducir este vídeo.</value></data>
   <data name="Gallery_Order" xml:space="preserve"><value>Orden</value></data>
   <data name="Gallery_PopularFirst" xml:space="preserve"><value>Más populares primero</value></data>
   <data name="Gallery_PopularOnly" xml:space="preserve"><value>Solo obras populares</value></data>

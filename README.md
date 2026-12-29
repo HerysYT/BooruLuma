@@ -15,7 +15,7 @@ Fork de [KinoshitaProductions.BooruNav.NET](https://github.com/KinoshitaProducti
 - **Windows x64**. Extraia o pacote inteiro e abra `BooruLuma.exe`. O runtime e o player VLC acompanham o pacote.
 - **Android 12 ou mais recente**. Instale o APK. O pacote de teste usa assinatura de desenvolvimento. Vídeos tocam dentro do app. A opção de abrir a imagem original usa o navegador.
 
-A galeria abre no Safebooru na primeira execução. O seletor mantém as tags da busca ao trocar de booru. Use o **X** no campo para limpar as tags. No Windows, use **Ctrl+Z** para desfazer. Role até perto do fim da galeria para carregar mais posts automaticamente. Use sublinhado dentro de tags compostas, como `round_glasses`, e separe tags diferentes com espaços. Ao reabrir o app, a galeria volta à última busca e posição. Role para cima para recuperar os resultados anteriores.
+A galeria abre no Safebooru na primeira execução. O seletor mantém as tags da busca ao trocar de booru. Use o **X** no campo para limpar as tags. No Windows, use **Ctrl+Z** para desfazer. Role até perto do fim da galeria para carregar mais posts automaticamente. Use sublinhado dentro de tags compostas, como `round_glasses`, e separe tags diferentes com espaços. Para pesquisar vários nomes ou consultas ao mesmo tempo (por exemplo, um artista com dois nomes), separe as partes com `,` ou ` | ` (como `cham22, chamchami` ou `cham22 | chamchami`): os resultados aparecem juntos sem duplicatas, e as sugestões completam apenas a parte onde o cursor está. Ao reabrir o app, a galeria volta à última busca e posição. Role para cima para recuperar os resultados anteriores.
 
 ### Sites compatíveis
 
@@ -41,7 +41,7 @@ Em **Filtros → Ordem**, marque **Mais populares primeiro** para ordenar a busc
 
 O Nozomi é opcional. Para ativá-lo, informe `nozomi.la` em **Adicionar booru** e salve. Esse site pode exibir conteúdo adulto e não oferece filtro de classificação no app.
 
-Para adicionar o Hitomi, informe `hitomi.la` em **Adicionar booru** e salve. A galeria mostra uma capa por álbum. Abra a capa e use as setas de mídia para passar pelas páginas. A busca aceita termos, filtros como `language:english` e links de álbuns do Hitomi. A fonte é opcional, pode exibir conteúdo adulto e não oferece filtro de classificação no app.
+Para adicionar o Hitomi, informe `hitomi.la` em **Adicionar booru** e salve. A galeria mostra uma capa por álbum. Abra a capa e use as setas de mídia para passar pelas páginas. A busca aceita termos, filtros como `language:english` e `type:anime` (vídeos) e links de álbuns do Hitomi. O idioma e o tipo também aparecem nas tags do álbum e nas sugestões. A fonte é opcional, pode exibir conteúdo adulto e não oferece filtro de classificação no app.
 
 Para usar o nhentai, adicione `nhentai.net`. A grade mostra as capas e as páginas só são consultadas quando você abre um álbum. A busca aceita os termos da API, IDs e links de álbum. Se você tiver uma chave da API v2, pode guardá-la em **Credenciais da API**. A fonte é opcional, exibe conteúdo adulto e não oferece filtro de classificação no app.
 
@@ -55,7 +55,7 @@ Em telas estreitas no Android, **Explorar** e **Favoritos** ficam na barra infer
 
 Abra um post para reproduzir o GIF no Windows ou no Android. As miniaturas da galeria ficam estáticas. Os downloads individuais e em lote preservam o formato e a resolução do arquivo original disponibilizado pelo site. Se o original estiver indisponível, o app informa a falha.
 
-No Pixiv, as animações (ugoira) tocam no app e são salvas como WebP animado. A busca aceita tags no formato dos boorus, como `hatsune_miku twintails`: o app procura também os nomes usados no Pixiv, em japonês. Sem login, o Pixiv entrega até 10 páginas por busca e nenhum conteúdo R-18.
+No Pixiv, as animações (ugoira) tocam no app e são salvas como WebP animado. A busca aceita tags no formato dos boorus, como `hatsune_miku twintails`: o app procura também os nomes usados no Pixiv, em japonês. Sem login, o Pixiv entrega até 10 páginas por busca e nenhum conteúdo R-18. Ao abrir uma obra, a prévia aparece de imediato e imagens, animações, vídeos e álbuns continuam tentando reconectar automaticamente em conexões lentas ou instáveis.
 
 O visualizador ocupa a área do app. Em telas estreitas, as setas dos posts, **Baixar** e **Favoritar** ficam abaixo da mídia. **Tags** e **Mais** ficam no topo. Toque no ícone de áudio para alternar o mudo e use o slider ao lado para ajustar o volume, que é salvo no perfil. Vídeos começam automaticamente e no mudo. Abra **Mais → Iniciar vídeos no mudo** para mudar essa preferência.
 
@@ -71,7 +71,7 @@ Use **Classificação** para marcar as categorias visíveis e **Configurar** par
 
 Abra **Tags bloqueadas** no menu da galeria e escolha **Todos os boorus** ou o site atual. Digite `-bara` para ocultar posts com essa tag ou `+landscape` para mostrar apenas posts com essa tag. Separe várias entradas por espaços. Clique em uma tag da lista para alternar entre **Negativo**, **Positivo** e **Desativado**. Cada regra do site prevalece sobre a regra global da mesma tag. O filtro vale na galeria, nos favoritos exibidos e nos downloads. Para excluir uma tag de uma única busca, digite `-bara` no campo de busca.
 
-Use o botão de marcador ao lado de **Buscar** para abrir a **Biblioteca de buscas**. Salve uma tag ou uma consulta com várias tags no booru atual. Em **Buscas recentes**, você pode ativar e limpar o histórico de buscas. Em **Downloads**, abra **Histórico de downloads** para ver os arquivos individuais e o resultado de cada lote.
+Use o botão de marcador ao lado de **Buscar** para abrir a **Biblioteca de buscas**. Salve uma tag ou uma consulta com várias tags no booru atual. Em **Buscas recentes**, você pode ativar e limpar o histórico de buscas. Em **Baixados**, navegue offline em grade pelas mídias salvas na sua pasta de downloads (imagens com zoom, GIFs e WebPs animados, vídeos no player do app e álbuns por páginas), sem precisar de internet.
 
 Para baixar vários posts, segure uma miniatura ou abra **Selecionar posts** pelo ícone de caixa marcada. Marque os posts e toque em **Baixar** para adicioná-los à fila. Use o **X** para sair da seleção. Os arquivos do app que já estão na pasta escolhida aparecem como **Já baixado** e são pulados.
 

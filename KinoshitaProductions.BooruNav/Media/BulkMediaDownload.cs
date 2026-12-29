@@ -4,13 +4,19 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
+using KinoshitaProductions.BooruNav.Boorus;
 using KinoshitaProductions.BooruNav.Nozomi;
 
 namespace KinoshitaProductions.BooruNav.Media;
 
-public sealed record BulkMediaItem(NozomiPost Post, NozomiMedia Media, int? MediaNumber);
+public sealed record BulkMediaItem(NozomiPost Post, NozomiMedia Media, int? MediaNumber)
+{
+    /// <summary>Why the pages of this album could not be listed. The item then stands for the whole album.</summary>
+    public Exception? AlbumError { get; init; }
+}
 public readonly record struct BulkDownloadProgress(int Saved, int Skipped, int Failed);
 public enum BulkDownloadOutcome { Saved, Skipped }
 
@@ -66,6 +72,7 @@ public static class BulkMediaDownload
         retry ??= new DownloadRetry();
         var sync = new object();
         var result = new BulkDownloadProgress();
+        BooruAuthenticationException? accessError = null;
         progress?.Report(result);
         await Parallel.ForEachAsync(items,
             new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = cancellationToken },
@@ -76,7 +83,10 @@ public static class BulkMediaDownload
                 try
                 {
                     token.ThrowIfCancellationRequested();
-                    outcome = await retry.ExecuteAsync(cancellation => save(item, cancellation), token).ConfigureAwait(false);
+                    if (item.AlbumError is { } error && (retry.IsStopped || error is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }))
+                        ExceptionDispatchInfo.Throw(error);
+                    failed = item.AlbumError is not null;
+                    if (!failed) outcome = await retry.ExecuteAsync(cancellation => save(item, cancellation), token).ConfigureAwait(false);
                 }
                 catch (HttpRequestException error) when (!token.IsCancellationRequested && !retry.IsStopped &&
                     error.StatusCode != HttpStatusCode.TooManyRequests)
@@ -91,6 +101,7 @@ public static class BulkMediaDownload
 
                 lock (sync)
                 {
+                    accessError ??= item.AlbumError as BooruAuthenticationException;
                     result = failed ? result with { Failed = result.Failed + 1 } : outcome switch
                     {
                         BulkDownloadOutcome.Saved => result with { Saved = result.Saved + 1 },
@@ -100,7 +111,8 @@ public static class BulkMediaDownload
                     progress?.Report(result);
                 }
             }).ConfigureAwait(false);
-        return result;
+        // One album may need an account. When nothing could be read, the account is the problem.
+        return accessError is not null && result.Saved + result.Skipped == 0 ? throw accessError : result;
     }
 
     private static async IAsyncEnumerable<BulkMediaItem> ExpandPosts(IEnumerable<NozomiPost> posts,
@@ -112,10 +124,21 @@ public static class BulkMediaDownload
             token.ThrowIfCancellationRequested();
             if (!seen.Add((result.SiteId, result.Id)))
                 continue;
-            var post = result.NeedsAlbumDetails
-                ? await (loadAlbum ?? throw new InvalidDataException("As páginas do álbum ainda não foram carregadas."))
-                    (result, token).ConfigureAwait(false)
-                : result;
+            var post = result;
+            Exception? albumError = null;
+            try
+            {
+                if (result.NeedsAlbumDetails)
+                    post = await (loadAlbum ?? throw new InvalidDataException("As páginas do álbum ainda não foram carregadas."))
+                        (result, token).ConfigureAwait(false);
+            }
+            // A deleted or private album must not cancel the others.
+            catch (Exception error) when (!token.IsCancellationRequested) { albumError = error; }
+            if (albumError is not null)
+            {
+                yield return new BulkMediaItem(result, result.MediaItems[0], null) { AlbumError = albumError };
+                continue;
+            }
             for (var index = 0; index < post.MediaItems.Count; index++)
             {
                 token.ThrowIfCancellationRequested();

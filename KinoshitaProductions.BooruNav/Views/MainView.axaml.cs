@@ -101,12 +101,20 @@ public partial class MainView : UserControl
             }
             return;
         }
-        if (DownloadHistoryOverlay.IsVisible || SearchLibraryOverlay.IsVisible)
+        if (DownloadHistoryOverlay.IsVisible)
         {
             if (e.Key is Key.Escape or Key.BrowserBack)
             {
-                if (!TryCloseDownloadHistory())
-                    CloseSearchLibrary();
+                TryCloseDownloadHistory();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (SearchLibraryOverlay.IsVisible)
+        {
+            if (e.Key is Key.Escape or Key.BrowserBack)
+            {
+                CloseSearchLibrary();
                 e.Handled = true;
             }
             return;
@@ -597,7 +605,12 @@ public partial class MainView : UserControl
             e.Handled = true;
             return;
         }
-        if (TryCloseDownloadHistory() || SearchLibraryOverlay.IsVisible)
+        if (TryCloseDownloadHistory())
+        {
+            e.Handled = true;
+            return;
+        }
+        if (SearchLibraryOverlay.IsVisible)
         {
             CloseSearchLibrary();
             e.Handled = true;

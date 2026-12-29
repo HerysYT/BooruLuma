@@ -21,7 +21,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace KinoshitaProductions.BooruNav.Controls;
 
-public sealed class RemoteImage : Panel
+public sealed class RemoteImage : Panel, IZoomableImage
 {
     public static readonly StyledProperty<ImageRequest?> RequestProperty =
         AvaloniaProperty.Register<RemoteImage, ImageRequest?>(nameof(Request));
@@ -195,8 +195,10 @@ public sealed class RemoteImage : Panel
         var token = load.Token;
         try
         {
-            var pending = KeepTryingAsync(() => LoadOnceAsync(loader, request, token), load, OtherPicture(request));
-            if (!IsThumbnail && !pending.IsCompletedSuccessfully && request.Fallback is { } preview && preview != request.Url)
+            var pending = KeepTryingAsync(() => LoadOnceAsync(loader, request, token), load,
+                IsThumbnail || request.Fallback == request.Url ? null : request.Fallback, loader);
+            if (!IsThumbnail && !pending.IsCompletedSuccessfully &&
+                request.Fallback is { } preview && preview != request.Url)
             {
                 try
                 {
@@ -205,7 +207,9 @@ public sealed class RemoteImage : Panel
                         ? loader.LoadAsync(preview, 0, 0, DecodeSize, true, token)!
                         : loader.LoadCachedThumbnailAsync(preview, token)) is { } placeholder)
                     {
-                        if (pending.IsCompletedSuccessfully)
+                        // The gallery cover may already be on screen in a larger size.
+                        if (pending.IsCompletedSuccessfully ||
+                            _image.Source is Bitmap shown && shown.PixelSize.Width > placeholder.PixelSize.Width)
                             placeholder.Dispose();
                         else
                         {
@@ -273,25 +277,38 @@ public sealed class RemoteImage : Panel
         }
     }
 
-    private Uri? OtherPicture(ImageRequest request) =>
-        IsThumbnail || request.Fallback == request.Url ? null : request.Fallback;
-
     private async Task<(Bitmap Bitmap, FrameAnimation? Animation)> KeepTryingAsync(
-        Func<Task<(Bitmap, FrameAnimation?)>> attempt, CancellationTokenSource load, Uri? otherPicture = null)
+        Func<Task<(Bitmap, FrameAnimation?)>> attempt, CancellationTokenSource load,
+        Uri? otherPicture = null, ImageLoader? loader = null)
     {
         var token = load.Token;
         for (var round = 0; ; round++)
         {
+            if (round > 0)
+            {
+                while (!IsEffectivelyVisible)
+                    await Task.Delay(250, token);
+            }
             try { return await attempt(); }
-            // An empty screen eventually accepts the other picture of the post instead of waiting for this one.
-            catch (Exception error) when (!token.IsCancellationRequested && !IsPermanent(error) &&
-                (round < RetryDelays.Length || otherPicture is null || _image.Source is not null)) { }
+            catch (Exception error) when (!token.IsCancellationRequested && !IsPermanent(error)) { }
+            // An empty screen eventually shows the other picture of the post while this one keeps trying.
+            if (round == RetryDelays.Length && _image.Source is null && otherPicture is not null && loader is not null)
+            {
+                try { Display(await loader.LoadAsync(otherPicture, 0, 0, DecodeSize, true, token), load, token); }
+                catch (Exception error) when (!token.IsCancellationRequested)
+                {
+                    Trace.TraceWarning("Unable to load the other picture: {0}", error.GetType().Name);
+                }
+            }
             if (ReferenceEquals(_load, load))
             {
                 ShowProgress(true);
                 _retry.IsVisible = round >= RetryDelays.Length;
             }
-            await Task.Delay(RetryDelays[Math.Min(round, RetryDelays.Length - 1)], token);
+            var delay = RetryDelays.Length > 0
+                ? RetryDelays[Math.Min(round, RetryDelays.Length - 1)]
+                : TimeSpan.FromSeconds(15);
+            await Task.Delay(delay, token);
         }
     }
 

@@ -194,18 +194,27 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
             return;
 
         var context = global::Android.App.Application.Context;
-        var http = new DefaultHttpDataSource.Factory().SetUserAgent(NozomiClient.UserAgent)!
-            .SetAllowCrossProtocolRedirects(true)!;
-        if (!_source.IsFile)
+        var local = IsLocal(_source);
+        DefaultDataSource.Factory dataSource;
+        if (local)
+        {
+            dataSource = new DefaultDataSource.Factory(context);
+        }
+        else
+        {
+            var http = new DefaultHttpDataSource.Factory().SetUserAgent(NozomiClient.UserAgent)!
+                .SetAllowCrossProtocolRedirects(true)!;
             http.SetDefaultRequestProperties(new Dictionary<string, string>
             {
                 ["Referer"] = MediaRefererHandler.For(_source).AbsoluteUri
             });
+            dataSource = new DefaultDataSource.Factory(context, http);
+        }
         // Half a second is enough to start; the rest keeps downloading while it plays.
         var buffer = new DefaultLoadControl.Builder().SetBufferDurationsMs(15_000, 50_000, 500, 1_500)!
             .SetTargetBufferBytes(48 * 1024 * 1024)!.Build();
         var player = new ExoPlayerBuilder(context, new DefaultRenderersFactory(context).SetEnableDecoderFallback(true)!)
-            .SetMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(context, http)))!
+            .SetMediaSourceFactory(new DefaultMediaSourceFactory(dataSource))!
             .SetLoadControl(buffer)!.SetLooper(_thread.Looper)!.Build()!;
         _player = player;
         _listener = new PlayerListener(this, player);
@@ -215,7 +224,8 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         player.Volume = _volume / 100f;
         if (_display is not null)
             player.SetVideoSurface(_display);
-        using var media = MediaItem.FromUri(_source.AbsoluteUri);
+        // Preserve SAF content:// document URIs verbatim so percent-encoded IDs are not altered.
+        using var media = MediaItem.FromUri(local ? _source.OriginalString : _source.AbsoluteUri);
         player.SetMediaItem(media);
         player.Prepare();
         ApplyPlayback();
@@ -254,9 +264,12 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
         Publish();
     });
 
+    private static bool IsLocal(Uri? uri) =>
+        uri is not null && (uri.IsFile || uri.Scheme.Equals("content", StringComparison.OrdinalIgnoreCase));
+
     private bool TryReduce()
     {
-        if (_reductionAttempted || _source is null || _source.IsFile || _media is not { } media ||
+        if (_reductionAttempted || _source is null || IsLocal(_source) || _media is not { } media ||
             !VideoPlaybackSize.NeedsReduction(media.Width, media.Height)) return false;
         _originalFailed = true;
         BeginPreparation();
@@ -288,7 +301,7 @@ internal sealed class AndroidVideoPlaybackSession : IVideoPlaybackSession
     {
         if (!ReferenceEquals(player, _player) || width <= 0 || height <= 0) return;
         // Not every site reports the size of the original, and the fallback for slow decoders depends on it.
-        if (!_usingPreview && _source?.IsFile == false && _media is { } media)
+        if (!_usingPreview && !IsLocal(_source) && _media is { } media)
             _media = media with { Width = width, Height = height };
         _surface.SetVideoSize(width, height);
     });

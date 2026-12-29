@@ -117,16 +117,22 @@ public partial class App : Application
         services.AddTransient<LanguageSelectorViewModel>();
     }
 
+    internal static SocketsHttpHandler CreateHttpHandler(DecompressionMethods decompression, bool allowRedirects = true,
+        bool useCookies = true) => new()
+    {
+        AutomaticDecompression = decompression,
+        AllowAutoRedirect = allowRedirects,
+        UseCookies = useCookies,
+        // Drop stalled handshakes and idle sockets quickly after mobile network switches or backgrounding.
+        ConnectTimeout = TimeSpan.FromSeconds(8),
+        PooledConnectionIdleTimeout = TimeSpan.FromSeconds(30),
+        PooledConnectionLifetime = TimeSpan.FromMinutes(5)
+    };
+
     internal static HttpClient CreateHttpClient(DecompressionMethods decompression, bool allowRedirects = true,
         RemoteBooruClient? mediaBooruClient = null, bool useCookies = true)
     {
-        var handler = new SocketsHttpHandler
-        {
-            AutomaticDecompression = decompression,
-            AllowAutoRedirect = allowRedirects,
-            UseCookies = useCookies,
-            PooledConnectionLifetime = TimeSpan.FromMinutes(5)
-        };
+        var handler = CreateHttpHandler(decompression, allowRedirects, useCookies);
         var client = new HttpClient(mediaBooruClient is null ? handler : new MediaRefererHandler(handler, mediaBooruClient));
         client.DefaultRequestHeaders.UserAgent.ParseAdd(NozomiClient.UserAgent);
         return client;

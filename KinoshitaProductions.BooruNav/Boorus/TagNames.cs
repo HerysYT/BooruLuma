@@ -51,11 +51,17 @@ internal static class TagNames
         return kinds;
     });
 
+    /// <summary>Characters and works by their English name, with a Japanese one.</summary>
+    public static IReadOnlyList<TagSuggestion> Characters => Named.Value;
+    private static readonly Lazy<TagSuggestion[]> Named = new(() => ReadLines("tag-kinds.txt").Select(line => line.Split('|'))
+        .Where(parts => parts[2].Length > 0)
+        .Select(parts => new TagSuggestion(parts[1], null) { Spellings = parts[2].Split(' ')[0] }).ToArray());
+
     private static string[] ReadLines(string resource)
     {
         using var stream = typeof(TagNames).Assembly.GetManifestResourceStream(resource)!;
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        return reader.ReadToEnd().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
     }
 
     /// <summary>Tells characters and works apart on sites that do not classify tags. Unknown when it is neither.</summary>

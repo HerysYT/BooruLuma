@@ -54,7 +54,7 @@ public partial class MainView
         var tags = (sender as Button)?.CommandParameter as string;
         var query = tags?.Trim() ?? "";
         BulkDownloadButton.Flyout?.Hide();
-        if (query.Length == 0)
+        if (!MultiQuery.HasContent(query))
         {
             model.ActionMessage = text.Get("Bulk_TagsRequired");
             return;

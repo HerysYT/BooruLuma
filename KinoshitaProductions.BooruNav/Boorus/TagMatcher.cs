@@ -14,7 +14,7 @@ internal static class TagMatcher
     {
         using var stream = typeof(TagMatcher).Assembly.GetManifestResourceStream("popular-tags.txt")!;
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries)
+        return reader.ReadToEnd().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Select((name, index) => new TagSuggestion(name, 10_000_000 / (index + 1))).ToArray();
     });
     // The same tags under their other names, so "big_ass" leads to "huge_ass".
@@ -61,8 +61,22 @@ internal static class TagMatcher
     private static double DirectScore(TagSuggestion tag, string term, string termKey) => Keys(tag, term).Max(key =>
     {
         var score = DirectScore(key, term);
-        return score < 1.9 && TagNames.Key(key) == termKey ? 1.9 : score;
+        if (score < 1.9 && TagNames.Key(key) == termKey) score = 1.9;
+        return score > 0 ? score + Closeness(tag, key, term) : 0;
     });
+
+    // Without a post count (Pixiv), the tags with about as many letters as the typed text come first.
+    private static double Closeness(TagSuggestion tag, string key, string term)
+    {
+        if (tag.Count is not null || !term.Contains(':') && tag.Name.StartsWith(RemoteBooruClient.PixivArtistPrefix, StringComparison.Ordinal))
+            return 0;
+        // "mika_(blue_archive)" is as short as "mika", but "lumine_(genshin_impact)" is not close to "genshin".
+        var end = term.Contains('(') || !key.StartsWith(term[..Math.Min(2, term.Length)], StringComparison.Ordinal) ? -1
+            : key.IndexOf("_(", StringComparison.Ordinal);
+        double length = end > 0 ? end : key.Length;
+        // In steps, so that one letter more or less keeps the site's order.
+        return 0.1 * Math.Round(4 * Math.Min(term.Length, length) / Math.Max(term.Length, length));
+    }
 
     private static double DirectScore(string key, string term)
     {
@@ -73,26 +87,30 @@ internal static class TagMatcher
             return 0.8;
         var words = Words(term);
         if (words.Length > 1 && words.All(word => Words(key).Any(part => part.StartsWith(word, StringComparison.Ordinal))))
-            return 0.75;
+            return Words(key)[0].StartsWith(words[0], StringComparison.Ordinal) ? 0.75 : 0.7;
         return index > 0 && term.Length >= 3 ? 0.65 : 0;
     }
 
     private static double FuzzyScore(TagSuggestion tag, string term)
     {
-        var allowed = AllowedEdits(term.Length);
+        var allowed = AllowedEdits(term.Count(char.IsLetterOrDigit));
         if (allowed == 0)
             return 0;
-        var edits = Keys(tag, term).Min(key =>
+        return Keys(tag, term).Max(key => Edits(key) is var edits && edits <= allowed ? 0.6 - 0.1 * edits + Closeness(tag, key, term) : 0);
+
+        int Edits(string key)
         {
             var best = Distance(term, key);
             for (var index = key.IndexOf('_'); index >= 0 && index + 1 < key.Length; index = key.IndexOf('_', index + 1))
                 best = Math.Min(best, Distance(term, key[(index + 1)..]));
             var words = Words(term);
             return words.Length < 2 ? best
-                : Math.Min(best, words.Sum(word => Words(key).Select(part => Distance(word, part)).DefaultIfEmpty(word.Length).Min()));
-        });
-        return edits <= allowed ? 0.6 - 0.1 * edits : 0;
+                : Math.Min(best, words.Sum(word => Words(key).Select(part => WordDistance(word, part)).DefaultIfEmpty(word.Length).Min()));
+        }
     }
+
+    // One or two letters are close to almost any word: "r_mika" is not "furude_rika".
+    private static int WordDistance(string word, string part) => word.Length > 2 ? Distance(word, part) : word == part ? 0 : 9;
 
     private static int AllowedEdits(int length) => length switch { < 3 => 0, < 6 => 1, < 10 => 2, _ => 3 };
 

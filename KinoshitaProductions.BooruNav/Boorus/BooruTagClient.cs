@@ -221,6 +221,38 @@ public sealed partial class BooruTagClient(HttpClient client)
     /// </summary>
     public async Task<string?> CorrectQueryAsync(BooruSite site, string query, CancellationToken cancellationToken = default)
     {
+        var spans = MultiQuery.SplitSpans(query);
+        if (spans.Count > 1)
+        {
+            var changed = false;
+            var result = new StringBuilder(query.Length);
+            var position = 0;
+            foreach (var (start, end) in spans)
+            {
+                if (start > position)
+                    result.Append(query, position, start - position);
+                var raw = query[start..end];
+                var trimmed = raw.Trim();
+                if (trimmed.Length == 0)
+                    result.Append(raw);
+                else if (await CorrectPartAsync(site, trimmed, cancellationToken).ConfigureAwait(false) is { } corrected)
+                {
+                    changed = true;
+                    AppendPreservingPadding(result, raw, corrected);
+                }
+                else
+                    result.Append(raw);
+                position = end;
+            }
+            if (position < query.Length)
+                result.Append(query, position, query.Length - position);
+            return changed ? result.ToString() : null;
+        }
+        return await CorrectPartAsync(site, query, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task<string?> CorrectPartAsync(BooruSite site, string query, CancellationToken cancellationToken)
+    {
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (terms.Length is < 2 or > 6 || !terms.All(IsPlainTerm))
             return null;
@@ -233,7 +265,12 @@ public sealed partial class BooruTagClient(HttpClient client)
     public async Task<IReadOnlyList<string>> SimilarAsync(BooruSite site, string query, CancellationToken cancellationToken = default)
     {
         var similar = new List<string>();
-        foreach (var term in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).Where(IsPlainTerm).Take(3))
+        var terms = MultiQuery.Parse(query).Parts
+            .SelectMany(part => part.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            .Where(IsPlainTerm)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(3);
+        foreach (var term in terms)
             similar.AddRange((await SuggestAsync(site, term, cancellationToken).ConfigureAwait(false)).Select(tag => tag.Name)
                 .Where(name => !name.Equals(term, StringComparison.OrdinalIgnoreCase)).Take(3));
         return similar.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -244,6 +281,41 @@ public sealed partial class BooruTagClient(HttpClient client)
     /// tag that the site keeps apart are searched together.
     /// </summary>
     public async Task<string> ExpandQueryAsync(BooruSite site, string query, CancellationToken cancellationToken = default)
+    {
+        var spans = MultiQuery.SplitSpans(query);
+        if (spans.Count > 1)
+        {
+            var result = new StringBuilder(query.Length);
+            var position = 0;
+            foreach (var (start, end) in spans)
+            {
+                if (start > position)
+                    result.Append(query, position, start - position);
+                var raw = query[start..end];
+                var trimmed = raw.Trim();
+                if (trimmed.Length == 0)
+                    result.Append(raw);
+                else
+                    AppendPreservingPadding(result, raw, await ExpandPartAsync(site, trimmed, cancellationToken).ConfigureAwait(false));
+                position = end;
+            }
+            if (position < query.Length)
+                result.Append(query, position, query.Length - position);
+            return result.ToString();
+        }
+        return await ExpandPartAsync(site, query, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void AppendPreservingPadding(StringBuilder result, string raw, string replacement)
+    {
+        var leading = raw.Length - raw.TrimStart().Length;
+        var trailing = raw.Length - raw.TrimEnd().Length;
+        if (leading > 0) result.Append(raw, 0, leading);
+        result.Append(replacement);
+        if (trailing > 0) result.Append(raw, raw.Length - trailing, trailing);
+    }
+
+    private async Task<string> ExpandPartAsync(BooruSite site, string query, CancellationToken cancellationToken)
     {
         var terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries).ToList();
         if (site.Engine is BooruEngine.Pixiv or BooruEngine.Hitomi or BooruEngine.Nhentai || terms.Count is 0 or > 6 ||
@@ -344,6 +416,10 @@ public sealed partial class BooruTagClient(HttpClient client)
         }
     }
 
+    private static readonly string[] HitomiFilters =
+        [.. "japanese english chinese korean portuguese spanish french german italian russian polish dutch thai vietnamese indonesian turkish czech hungarian arabic ukrainian swedish finnish tagalog greek romanian norwegian danish catalan persian bulgarian hebrew latin mongolian esperanto albanian serbian slovak estonian icelandic burmese cebuano javanese hindi"
+            .Split(' ').Select(name => "language:" + name), "type:doujinshi", "type:manga", "type:artistcg", "type:gamecg", "type:imageset", "type:anime"];
+
     private static bool UsesPopularTags(BooruSite site) => BooruSite.KnownFor(site.BaseUri) is { Engine: BooruEngine.Dapi or BooruEngine.Moebooru } known &&
         known != BooruSite.Sakugabooru;
 
@@ -365,8 +441,15 @@ public sealed partial class BooruTagClient(HttpClient client)
                 .ConfigureAwait(false);
             return Merge(results.SelectMany(tags => tags));
         }
-        if (site.Engine == BooruEngine.Hitomi && prefix.EndsWith(':'))
-            return [];
+        if (site.Engine == BooruEngine.Hitomi)
+        {
+            // The site answers nothing for "language:" or "type:" alone.
+            var filters = prefix.Length < 3 ? [] : HitomiFilters.Where(name => name.StartsWith(prefix, StringComparison.Ordinal) ||
+                name[(name.IndexOf(':') + 1)..].StartsWith(prefix, StringComparison.Ordinal)).Select(name => new TagSuggestion(name, null));
+            return prefix.EndsWith(':') || prefix.StartsWith("language:", StringComparison.Ordinal) || prefix.StartsWith("type:", StringComparison.Ordinal)
+                ? filters.ToArray()
+                : [.. filters, .. Merge(await SendAndParseAsync(site, CreateRequest(site, prefix, Letter(prefix)), token).ConfigureAwait(false))];
+        }
         if (site.Engine == BooruEngine.E621)
             await RemoteBooruClient.WaitE621TurnAsync(token).ConfigureAwait(false);
         if (site.Engine == BooruEngine.Pixiv)
@@ -410,10 +493,14 @@ public sealed partial class BooruTagClient(HttpClient client)
     // Pixiv answers "big_ass" with "Big Boss". Its tags are Japanese, so offer the known English names with their translation.
     private static TagSuggestion[] WithFamousTags(string prefix, TagSuggestion[] candidates)
     {
-        var famous = TagMatcher.FindPopular(prefix, 8, allowFuzzy: TagMatcher.Rank(candidates, prefix, 1, false).Count == 0)
+        var matched = TagMatcher.Rank(candidates, prefix, 1, false).Count > 0;
+        // Characters whose English name Pixiv does not find: "r_mika" is "rainbow_mika".
+        var characters = matched || prefix.Length < 4 ? [] : TagMatcher.Rank(TagNames.Characters, prefix, 5, false);
+        var famous = TagMatcher.FindPopular(prefix, 8, allowFuzzy: !matched && characters.Count == 0)
             .Select(tag => (Tag: tag, Names: TagNames.Find(tag.Name)?.Japanese ?? [])).Where(item => item.Names.Length > 0).ToArray();
         var keys = famous.Select(item => TagNames.Key(item.Tag.Name)).ToHashSet(StringComparer.Ordinal);
         return famous.Select(item => item.Tag with { Count = null, Spellings = item.Names.MinBy(name => name.Length) })
+            .Concat(characters.Where(tag => !keys.Contains(TagNames.Key(tag.Name))))
             .Concat(candidates.Where(tag => !famous.Any(item => item.Names.Contains(tag.Name)) &&
                 !keys.Contains(TagNames.Key(tag.Alias?.Replace(' ', '_') ?? tag.Name)))).ToArray();
     }

@@ -128,6 +128,52 @@ public sealed class HitomiGalleryTests
         fixture.Requests.ShouldContain(request => request.Path == "/tag/sketch-all.nozomi");
     }
 
+    [Theory]
+    [InlineData("tag:scenery language:english", "/tag/scenery-english.nozomi", 202u)]
+    [InlineData("tag:scenery order:popular", "/tag/popular/year/scenery-all.nozomi", 303u)]
+    [InlineData("language:english order:popular", "/popular/year-english.nozomi", 101u)]
+    public async Task One_tag_with_a_language_reads_only_the_ready_index(string query, string path, uint first)
+    {
+        using var fixture = new HitomiFixture();
+        using var http = new HttpClient(fixture);
+        var page = await new RemoteBooruClient(http).SearchAsync(BooruSite.Hitomi,
+            query.Replace("order:popular", PopularOrder.Term), 0, 30, Token);
+
+        page.Posts[0].Id.ShouldBe(first);
+        fixture.Requests.Where(request => request.Path.EndsWith(".nozomi", StringComparison.Ordinal))
+            .Select(request => request.Path).ShouldBe(new[] { path });
+    }
+
+    [Fact]
+    public async Task Broken_album_does_not_hide_the_page_and_animations_are_videos()
+    {
+        using var fixture = new HitomiFixture();
+        using var http = new HttpClient(fixture);
+        var client = new RemoteBooruClient(http);
+
+        var page = await client.SearchAsync(BooruSite.Hitomi, "type:anime", 0, 30, Token);
+        var video = page.Posts.Single();
+        video.Id.ShouldBe(505u);
+        video.MediaItems.Single().IsVideo.ShouldBeTrue();
+        video.MediaUrl.AbsoluteUri.ShouldBe("https://streaming.gold-usergeneratedcontent.net/videos/a%20clip.mp4");
+        video.ThumbnailUrl.Host.ShouldBe("btn.gold-usergeneratedcontent.net");
+        video.TagCategories["type:anime"].ShouldBe(TagCategory.Metadata);
+        video.Tags.ShouldContain("language:english");
+        MediaRefererHandler.For(video.MediaUrl).ShouldBe(BooruSite.Hitomi.BaseUri);
+        await Should.ThrowAsync<InvalidDataException>(() => client.SearchAsync(BooruSite.Hitomi, "type:broken", 0, 30, Token));
+    }
+
+    [Theory]
+    [InlineData("portug", "language:portuguese")]
+    [InlineData("language:", "language:japanese")]
+    [InlineData("type:ani", "type:anime")]
+    public async Task Languages_and_types_are_suggested(string typed, string expected)
+    {
+        using var fixture = new HitomiFixture();
+        using var http = new HttpClient(fixture);
+        (await new BooruTagClient(http).SuggestAsync(BooruSite.Hitomi, typed, Token)).ShouldContain(tag => tag.Name == expected);
+    }
+
     [Fact]
     public async Task Text_search_uses_the_versioned_tree_and_reads_the_referenced_id_range()
     {
@@ -188,7 +234,12 @@ public sealed class HitomiGalleryTests
             ["/index-all.nozomi"] = [202, 101, 303],
             ["/artist/fixture artist-all.nozomi"] = [303, 202, 101],
             ["/tag/scenery-all.nozomi"] = [202, 303, 101],
-            ["/tag/sketch-all.nozomi"] = [101]
+            ["/tag/sketch-all.nozomi"] = [101],
+            ["/tag/scenery-english.nozomi"] = [202],
+            ["/tag/popular/year/scenery-all.nozomi"] = [303, 202],
+            ["/popular/year-english.nozomi"] = [101, 202],
+            ["/type/anime-all.nozomi"] = [404, 505],
+            ["/type/broken-all.nozomi"] = [404]
         };
 
         public ConcurrentQueue<RequestInfo> Requests { get; } = new();
@@ -208,6 +259,12 @@ public sealed class HitomiGalleryTests
             Requests.Enqueue(new RequestInfo(uri.Host, path, request.Headers.Range?.ToString(), request.Headers.Referrer));
             if (_indexes.TryGetValue(path, out var ids))
                 return Task.FromResult(IndexResponse(ids, request.Headers.Range));
+            if (path == "/galleries/404.js")
+                return Task.FromResult(TextResponse("<html>"));
+            if (path == "/galleries/505.js")
+                return Task.FromResult(TextResponse($$"""
+                    var galleryinfo = {"title":"Clip","type":"anime","language":"english","videofilename":"a clip.mp4","files":[{"hash":"{{CoverHash}}"}]};
+                    """));
             if (path == "/gg.js")
                 return Task.FromResult(TextResponse(RoutingScript));
             if (path == "/galleriesindex/version")

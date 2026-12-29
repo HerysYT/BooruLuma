@@ -119,9 +119,11 @@ internal sealed class DesktopVideoSession : IVideoPlaybackSession
         var media = new VlcMedia(engine, source);
         media.AddOption(":avcodec-hw=none");
         if (source.Scheme is "https" or "http")
+        {
             media.AddOption($":http-referrer={MediaRefererHandler.For(source)}");
-        media.AddOption(":http-reconnect");
-        media.AddOption(":http-timeout=15");
+            media.AddOption(":http-reconnect");
+            media.AddOption(":http-timeout=15");
+        }
         return media;
     }
 

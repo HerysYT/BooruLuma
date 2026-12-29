@@ -23,6 +23,9 @@ public sealed class AlbumFolderTests
         DownloadFileNames.AlbumFolder(Album(null)).ShouldBe("hitomi.la-1234");
         DownloadFileNames.AlbumFolder(Album(new string('a', 200)))!.Length.ShouldBe("hitomi.la-1234 ".Length + 80);
         DownloadFileNames.AlbumFolder(new NozomiPost(1, [Page], [])).ShouldBeNull();
+        var nhentai = new NozomiPost(77, [Page, Page], []) { SiteId = BooruSite.Nhentai.Id, Title = "Name" };
+        DownloadFileNames.AlbumFolder(nhentai).ShouldBe("nhentai.net-77 Name");
+        DownloadFileNames.AlbumId("nhentai.net-77 Name").ShouldBe("77");
     }
 
     [Fact]

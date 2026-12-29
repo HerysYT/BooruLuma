@@ -1,4 +1,5 @@
 using System.Net;
+using KinoshitaProductions.BooruNav.Boorus;
 using KinoshitaProductions.BooruNav.Media;
 using KinoshitaProductions.BooruNav.Nozomi;
 using Shouldly;
@@ -19,6 +20,41 @@ public sealed class BulkMediaDownloadTests
         found.Count.ShouldBe(3);
         found.Select(item => item.MediaNumber).ShouldBe(new int?[] { 1, 2, null });
         found[2].Post.SiteId.ShouldBe(otherSite.SiteId);
+    }
+
+    [Fact]
+    public async Task An_album_that_does_not_open_fails_alone()
+    {
+        NozomiPost Album(uint id) => Post(id) with { NeedsAlbumDetails = true };
+        static Task<NozomiPost> Open(NozomiPost post, CancellationToken token) => post.Id == 2
+            ? Task.FromException<NozomiPost>(new InvalidDataException())
+            : Task.FromResult(Post(post.Id, mediaCount: 2));
+
+        var saved = new System.Collections.Concurrent.ConcurrentBag<uint>();
+        var result = await BulkMediaDownload.RunAsync(BulkMediaDownload.FromPosts([Album(1), Album(2), Album(3)], Token, Open),
+            async (item, token) =>
+            {
+                await Task.Delay(20, token);
+                saved.Add(item.Post.Id);
+                return BulkDownloadOutcome.Saved;
+            }, null, Token);
+
+        result.ShouldBe(new BulkDownloadProgress(4, 0, 1));
+        saved.Order().ShouldBe(new uint[] { 1, 1, 3, 3 });
+    }
+
+    [Fact]
+    public async Task Albums_that_all_need_an_account_or_hit_the_site_limit_are_reported()
+    {
+        foreach (var error in new Exception[] { new BooruAuthenticationException(),
+            new DownloadHttpException("", HttpStatusCode.TooManyRequests) })
+        {
+            var thrown = await Should.ThrowAsync<Exception>(() => BulkMediaDownload.RunAsync(
+                BulkMediaDownload.FromPosts([Post(1) with { NeedsAlbumDetails = true }], Token,
+                    (_, _) => Task.FromException<NozomiPost>(error)),
+                (_, _) => Task.FromResult(BulkDownloadOutcome.Saved), null, Token));
+            thrown.ShouldBeSameAs(error);
+        }
     }
 
     [Fact]

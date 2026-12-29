@@ -6,7 +6,9 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using KinoshitaProductions.BooruNav.Gallery;
@@ -17,6 +19,8 @@ namespace KinoshitaProductions.BooruNav.Boorus;
 
 public sealed partial class RemoteBooruClient
 {
+    internal TimeSpan PixivRequestTimeout { get; init; } = TimeSpan.FromSeconds(12);
+
     private async Task<NozomiPage> SearchPixivAsync(BooruSite site, string query, int page, int pageSize,
         uint? postId, ContentRatingFilter selection, CancellationToken token)
     {
@@ -81,31 +85,57 @@ public sealed partial class RemoteBooruClient
     }
 
     private const int PixivUserPageSize = 48;
-    private (uint User, string? Session, uint[] Works) _pixivUserWorks;
+    private const int MaximumCachedPixivUsers = 8;
+    private readonly object _pixivUserWorksSync = new();
+    private readonly List<(uint User, string? Session, uint[] Works)> _pixivUserWorks = [];
 
     private async Task<NozomiPage> ReadPixivUserAsync(uint user, int page, string? session, ContentRatingFilter selection,
         CancellationToken token)
     {
         // The profile lists every work at once, so only the first page needs to read it.
-        var cached = _pixivUserWorks;
-        if (page == 0 || cached.User != user || cached.Session != session)
+        uint[]? works = null;
+        if (page > 0)
+        {
+            lock (_pixivUserWorksSync)
+            {
+                var found = _pixivUserWorks.FindIndex(entry => entry.User == user && entry.Session == session);
+                if (found >= 0)
+                {
+                    var entry = _pixivUserWorks[found];
+                    works = entry.Works;
+                    if (found != _pixivUserWorks.Count - 1)
+                    {
+                        _pixivUserWorks.RemoveAt(found);
+                        _pixivUserWorks.Add(entry);
+                    }
+                }
+            }
+        }
+        if (works is null)
         {
             using var profile = await ReadPixivJsonAsync(FormattableString.Invariant($"ajax/user/{user}/profile/all?lang=en"),
                 session, true, token).ConfigureAwait(false);
             if (profile is null)
                 return new NozomiPage([], page + 1, false, 0);
             var body = PixivBody(profile.RootElement);
-            var works = new List<uint>();
+            var list = new List<uint>();
             // Pixiv sends an empty array instead of an object when there are no works of a kind.
             foreach (var kind in new[] { "illusts", "manga" })
                 if (body.TryGetProperty(kind, out var ids) && ids.ValueKind == JsonValueKind.Object)
-                    works.AddRange(ids.EnumerateObject().Select(item => uint.TryParse(item.Name, NumberStyles.None,
+                    list.AddRange(ids.EnumerateObject().Select(item => uint.TryParse(item.Name, NumberStyles.None,
                         CultureInfo.InvariantCulture, out var id) ? id : 0).Where(id => id > 0));
-            _pixivUserWorks = cached = (user, session, works.OrderDescending().ToArray());
+            works = list.OrderDescending().ToArray();
+            lock (_pixivUserWorksSync)
+            {
+                _pixivUserWorks.RemoveAll(entry => entry.User == user && entry.Session == session);
+                if (_pixivUserWorks.Count >= MaximumCachedPixivUsers)
+                    _pixivUserWorks.RemoveAt(0);
+                _pixivUserWorks.Add((user, session, works));
+            }
         }
-        var pageIds = cached.Works.Skip((int)Math.Min((long)page * PixivUserPageSize, cached.Works.Length)).Take(PixivUserPageSize).ToArray();
+        var pageIds = works.Skip((int)Math.Min((long)page * PixivUserPageSize, works.Length)).Take(PixivUserPageSize).ToArray();
         if (pageIds.Length == 0)
-            return new NozomiPage([], page + 1, false, cached.Works.Length);
+            return new NozomiPage([], page + 1, false, works.Length);
         var query = string.Concat(pageIds.Select(id => FormattableString.Invariant($"ids%5B%5D={id}&")));
         using var document = await ReadPixivJsonAsync(FormattableString.Invariant(
             $"ajax/user/{user}/profile/illusts?{query}work_category=illustManga&is_first_page=0&lang=en"), session, false, token)
@@ -114,7 +144,7 @@ public sealed partial class RemoteBooruClient
         var posts = details.ValueKind == JsonValueKind.Object
             ? ReadPixivCovers(details.EnumerateObject().Select(item => item.Value), selection, null, token)
                 .OrderByDescending(post => post.Id).ToList() : [];
-        return new NozomiPage(posts, page + 1, (long)(page + 1) * PixivUserPageSize < cached.Works.Length, cached.Works.Length);
+        return new NozomiPage(posts, page + 1, (long)(page + 1) * PixivUserPageSize < works.Length, works.Length);
     }
 
     private static uint? PixivQueryUser(string query)
@@ -200,7 +230,8 @@ public sealed partial class RemoteBooruClient
             Uri url;
             try { url = PixivMediaUri(JsonString(item, "url")); }
             catch (InvalidDataException) { continue; }
-            var cover = new NozomiMedia(url, url, url, false, Math.Max(0, PixivNumber(item, "width")),
+            var preview = PixivCoverPreviewUri(url);
+            var cover = new NozomiMedia(url, preview, url, false, Math.Max(0, PixivNumber(item, "width")),
                 Math.Max(0, PixivNumber(item, "height")), rankingMode is null && PixivNumber(item, "illustType") == 2 || PixivNumber(item, "illust_type") == 2
                     ? "ugoira" : PixivExtension(url)) { HasOriginal = false };
             // The album brings them again with translations. Blocks and the tag list need them before that.
@@ -332,23 +363,43 @@ public sealed partial class RemoteBooruClient
     private async Task<JsonDocument?> ReadPixivJsonAsync(string endpoint, string? session, bool allowMissing, CancellationToken token,
         bool allowUnavailableRanking = false)
     {
-        using var request = CreatePixivRequest(endpoint, session);
-        using var response = await SendAsync(request, token).ConfigureAwait(false);
-        if (allowMissing && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) return null;
-        if (allowUnavailableRanking && (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden ||
-            IsPixivLoginRedirect(response) || response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "text/html"))
-            return null;
-        if (session is not null && (response.StatusCode == HttpStatusCode.Unauthorized || IsPixivLoginRedirect(response)))
-            throw new BooruAuthenticationException();
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
-            throw new InvalidDataException("O Pixiv restringiu esta consulta. Abra a página no site para verificar o acesso.");
-        if (!response.IsSuccessStatusCode)
-            throw new DownloadHttpException("O Pixiv não conseguiu responder à consulta.", response.StatusCode,
-                response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
-        if (response.Content.Headers.ContentType?.MediaType != "application/json")
-            throw new InvalidDataException("O Pixiv pediu uma verificação de acesso. Abra o site e tente novamente.");
-        var bytes = await ReadPayloadAsync(response.Content, token).ConfigureAwait(false);
-        return JsonDocument.Parse(bytes);
+        using var attemptTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        attemptTimeout.CancelAfter(PixivRequestTimeout);
+        try
+        {
+            using var request = CreatePixivRequest(endpoint, session);
+            using var response = await SendAsync(request, attemptTimeout.Token).ConfigureAwait(false);
+            if (allowMissing && response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Gone) return null;
+            if (allowUnavailableRanking && (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Forbidden ||
+                IsPixivLoginRedirect(response) || response.IsSuccessStatusCode && response.Content.Headers.ContentType?.MediaType == "text/html"))
+                return null;
+            if (response.StatusCode == HttpStatusCode.Unauthorized || IsPixivLoginRedirect(response))
+                throw new BooruAuthenticationException();
+            var retryAfter = response.Headers.RetryAfter?.Delta ?? response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow;
+            if (response.StatusCode == HttpStatusCode.Forbidden)
+            {
+                if (response.Content.Headers.ContentType?.MediaType == "application/json")
+                {
+                    var body = Encoding.UTF8.GetString(await ReadPayloadAsync(response.Content, attemptTimeout.Token).ConfigureAwait(false));
+                    if (IsPixivLoginMessage(body))
+                        throw new BooruAuthenticationException();
+                }
+                // Momentary Pixiv/CDN blocks unrelated to login recover on retry.
+                throw new DownloadHttpException("O Pixiv restringiu esta consulta. Abra a página no site para verificar o acesso.",
+                    response.StatusCode, retryAfter, isTransient: true);
+            }
+            if (!response.IsSuccessStatusCode)
+                throw new DownloadHttpException("O Pixiv não conseguiu responder à consulta.", response.StatusCode, retryAfter);
+            if (response.Content.Headers.ContentType?.MediaType != "application/json")
+                throw new DownloadHttpException("O Pixiv pediu uma verificação de acesso. Abra o site e tente novamente.",
+                    response.StatusCode, retryAfter, isTransient: true);
+            var bytes = await ReadPayloadAsync(response.Content, attemptTimeout.Token).ConfigureAwait(false);
+            return JsonDocument.Parse(bytes);
+        }
+        catch (OperationCanceledException error) when (!token.IsCancellationRequested && attemptTimeout.IsCancellationRequested)
+        {
+            throw new TimeoutException("O Pixiv demorou demais para responder.", error);
+        }
     }
 
     private static HttpRequestMessage CreatePixivRequest(string endpoint, string? session)
@@ -372,13 +423,39 @@ public sealed partial class RemoteBooruClient
         response.Headers.Location is { IsAbsoluteUri: true } location &&
         PixivSession.IsNavigationAllowed(location) && location.IdnHost == "accounts.pixiv.net";
 
+    private static bool IsPixivLoginMessage(string text) =>
+        text.Contains("login", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("log in", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("unauthoriz", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("authenticat", StringComparison.OrdinalIgnoreCase) ||
+        text.Contains("ログイン", StringComparison.Ordinal);
+
     private static JsonElement PixivBody(JsonElement root)
     {
         if (!root.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.False ||
             !root.TryGetProperty("body", out var body) || body.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            if (JsonString(root, "message") is { Length: > 0 } message && IsPixivLoginMessage(message))
+                throw new BooruAuthenticationException();
             throw new InvalidDataException("O Pixiv não disponibilizou esta obra ou consulta para acesso público.");
+        }
         return body;
     }
+
+    private static Uri PixivCoverPreviewUri(Uri url)
+    {
+        if (!url.IdnHost.Equals("i.pximg.net", StringComparison.OrdinalIgnoreCase) ||
+            url.Query.Length > 0 || url.Fragment.Length > 0)
+            return url;
+        var match = PixivCoverPath().Match(url.AbsolutePath);
+        if (!match.Success)
+            return url;
+        var stem = match.Groups[1].Success ? match.Groups[1].Value : match.Groups[2].Value;
+        return new Uri($"https://i.pximg.net/c/1200x1200_90_webp/img-master/img/{stem}_master1200.jpg");
+    }
+
+    [GeneratedRegex(@"^/c/[^/]+/(?:img-master/img/((?:\d+/)+\d+(?:_p\d+)?)_(?:square|master)1200|custom-thumb/img/((?:\d+/)+\d+(?:_p\d+)?)_custom1200)\.jpg$", RegexOptions.CultureInvariant)]
+    private static partial Regex PixivCoverPath();
 
     private static int PixivNumber(JsonElement item, string name) =>
         int.TryParse(JsonString(item, name), NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : -1;

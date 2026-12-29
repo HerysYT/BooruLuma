@@ -77,6 +77,7 @@ public partial class MainViewModel
             _tiles.Clear();
             _visibleSearchTiles.Clear();
             _seen.Clear();
+            _activeSearch?.ResetExhausted();
             _postPageOffsets.Clear();
             RebuildRows();
             NotifyPreviousPageState();

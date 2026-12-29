@@ -8,10 +8,11 @@ using System.Threading.Tasks;
 namespace KinoshitaProductions.BooruNav.Media;
 
 public sealed class DownloadHttpException(string message, HttpStatusCode statusCode,
-    TimeSpan? retryAfter = null, Exception? innerException = null)
+    TimeSpan? retryAfter = null, Exception? innerException = null, bool isTransient = false)
     : HttpRequestException(message, innerException, statusCode)
 {
     public TimeSpan? RetryAfter { get; } = retryAfter;
+    public bool IsTransient { get; } = isTransient;
 }
 
 // Only network payload failures use this marker; disk and cache errors must not be retried.
@@ -39,12 +40,13 @@ public sealed class DownloadRetry(TimeProvider? timeProvider = null)
 
     /// <summary>Repeats whole rounds so a weak connection recovers by itself instead of asking for a click.</summary>
     internal static async Task<T> KeepTryingAsync<T>(Func<CancellationToken, Task<T>> action, TimeSpan[] delays,
-        Action? waiting, CancellationToken token)
+        Action? waiting, CancellationToken token, TimeProvider? timeProvider = null)
     {
+        var time = timeProvider ?? TimeProvider.System;
         for (var round = 0; ; round++)
         {
             TimeSpan delay;
-            try { return await new DownloadRetry().ExecuteAsync(action, token); }
+            try { return await new DownloadRetry(time).ExecuteAsync(action, token); }
             // An unexpected answer is often a momentary block page, but may be permanent: insist less.
             catch (Exception error) when (!token.IsCancellationRequested && round < delays.Length &&
                 (IsTransient(error) || error is InvalidDataException && round < 2) &&
@@ -53,7 +55,7 @@ public sealed class DownloadRetry(TimeProvider? timeProvider = null)
                 delay = (error as DownloadHttpException)?.RetryAfter is { } asked && asked > delays[round] ? asked : delays[round];
             }
             waiting?.Invoke();
-            await Task.Delay(delay, token);
+            await Task.Delay(delay, time, token);
         }
     }
 
@@ -115,8 +117,15 @@ public sealed class DownloadRetry(TimeProvider? timeProvider = null)
         }
     }
 
+    internal static bool CanRetryTransient(Exception error, out TimeSpan? retryAfter)
+    {
+        retryAfter = (error as DownloadHttpException)?.RetryAfter;
+        return IsTransient(error) && !(retryAfter > MaximumServerDelay);
+    }
+
     internal static bool IsTransient(Exception error) => error switch
     {
+        DownloadHttpException { IsTransient: true } => true,
         HttpRequestException http => http.StatusCode is null or HttpStatusCode.RequestTimeout or
             HttpStatusCode.TooManyRequests or HttpStatusCode.InternalServerError or
             HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout,
